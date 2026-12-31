@@ -5108,7 +5108,7 @@ export default function contribute(host: PluginServerContext) {
     workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow,
     mine: minePr,
     allows: async (caller, key) => startAllows(caller, key, await dispatcher.allowedFor(caller)),
-    word: (caller, act, work, as) => theirWord.run(caller, act, work, as), answers: prAnswers,
+    word: (caller, act, work, as) => theirWord.run(caller, act, work, as), saidNo: (...a) => theirWord.saidNo(...a), answers: prAnswers,
     freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!.of(workspaceId)).freeze(randomUUID(), "pr_step", args),
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });

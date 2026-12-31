@@ -178,7 +178,7 @@ const sentences = (text: string) => [...text.replace(/https?:\/\/\S*[\w/]/g, " "
   s: flat(m[1]!.replace(/\*\*|__/g, "")).toLowerCase(), end: m[2]! }));
 
 type Order = { verb: Verb; refs: Ref[]; /** "it", "them" or no name at all. */ points: boolean; many: boolean; stack: boolean; reason: Act["reason"] | null; of: number | null; /** Whom or what it names. */ names: string[] };
-type Sentence = { kind: "read"; orders: Order[]; yes: boolean } | { kind: "no"; /** Only about these; [] for all. */ refs: Ref[]; hangs: boolean } | { kind: "unclear" };
+type Sentence = { kind: "read"; orders: Order[]; yes: boolean } | { kind: "no"; /** Only about these; [] for all. */ refs: Ref[]; hangs: boolean } | { kind: "unclear"; /** It says nothing besides a name: "yes, #12", "thanks for #12". */ bare?: boolean };
 const UNCLEAR: Sentence = { kind: "unclear" };
 
 /** One sentence, whole: what it orders, a no, or nothing this can judge. */
@@ -200,7 +200,7 @@ function sentence(given: string, refs: readonly Ref[], /** An agent's own work i
     return { kind: "no", refs: about.length && rest?.every(w => PLAIN.has(w) || SAYS.has(w) || w === "and") ? about : [], hangs: HANGS.test(s) };
   }
   const stack = STACK.test(s); if (stack) s = flat(s.replace(STACK, " "));
-  const orders: Order[] = [], short = shortSteps(s); let yes = false, current: Order | null = null, worked = false;
+  const orders: Order[] = [], short = shortSteps(s); let yes = false, current: Order | null = null, worked = false, bareName = false;
   s = short.text;
   for (const raw of s.split(/,|&|\band then\b|\bthen\b|\band\b/)) {
     let piece = raw.trim();
@@ -214,6 +214,7 @@ function sentence(given: string, refs: readonly Ref[], /** An agent's own work i
     const verb = VERBS.find(([re]) => re.test(piece)), names: string[] = [];
     const rest = (verb ? piece.replace(verb[0], "") : piece).replace(/\u0003(\d+)\u0003/g, (_, i: string) => { names.push(...short.names[Number(i)]!); return " "; });
     if (!verb && work && onlyWork(piece)) { worked = true; current = null; continue; }
+    if (!verb && !current && of(piece).length && !/\u0001'/.test(piece) && piece.replace(TOKEN, " ").replace(/^(?:with|for) /, "").split(/\s+/).every(w => !w || PLAIN.has(w) || SAYS.has(w) || (piece.startsWith("for ") && speaksOfActing(w)))) { bareName = true; continue; }
     const around = rest.replace(TOKEN, " ").split(/\s+/).filter(Boolean), about = of(rest);
     // A name with something glued on ("#12's parent") is another thing.
     if (/\u0001'/.test(rest) || !around.every(w => PLAIN.has(w) || (w === "thread" && verb?.[1] === "reply") || (work && REVIEWS.has(w) && (verb?.[1] === "reply" || verb?.[1] === "resolve")))) return UNCLEAR;
@@ -221,6 +222,7 @@ function sentence(given: string, refs: readonly Ref[], /** An agent's own work i
     else if (about.length && current) current.refs.push(...about);
     else return UNCLEAR;
   }
+  if (bareName) return ready ? UNCLEAR : { kind: "unclear", bare: true };
   // "When it's ready" is something to turn on for a merge. Nothing keeps it for any other act.
   if (ready && orders.some(o => o.verb !== "merge-when-ready")) return { kind: "no", refs: orders.flatMap(o => o.refs), hangs: true };
   // Only a workspace is archived, and nothing else is done to one; a reason is for closing.
@@ -242,21 +244,22 @@ const asksText = (before: string, known: Known): boolean => ASKS_TEXT.test(sente
 type Talk = { before: string; own: Ref[]; unclear: boolean };
 type Event =
   | ({ kind: "say"; said: Said; own: Ref[]; unclear: boolean; /** What they wrote to be posted. */ text: string | null; /** Why its message can't be taken as an order: it says something else too, so whose words these are isn't sure. */ mixed: string | null } & (Order | { verb: null }))
-  | { kind: "no"; refs: Ref[]; /** It couldn't be read, so it may be a no. */ unsure: boolean; said: Said };
+  | { kind: "no"; refs: Ref[]; /** Everything its sentence names, also when it couldn't be read. */ names: Ref[]; /** It couldn't be read, so it may be a no. */ unsure: boolean; said: Said };
 
 function read(said: Said, known: Known, talk: Talk): Event[] {
   const post = POSTS.exec(said.text), titles = titlesOf(known);
   // A title in quotes is still that name.
   const own = plainNames(post ? `${said.text.slice(0, post.index)}${post[1]!.replace(/\s+with(?: (?:this|these|that|the following))?$/i, "")}` : said.text).replace(/"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d/g, (m, a?: string, b?: string) => titles.has(flat(a ?? b ?? "").toLowerCase()) ? a ?? b! : m);
   const { text, refs } = named(withoutQuotes(own, QUOTE).replace(SIGNS, " "), known);
-  const events: Event[] = [], no = (unsure: boolean, about: Ref[] = []) => { events.push({ kind: "no", refs: about, unsure, said }); };
+  let names: Ref[] = [];
+  const events: Event[] = [], no = (unsure: boolean, about: Ref[] = []) => { events.push({ kind: "no", refs: about, names, unsure, said }); };
   /** `mixed`: a part that is no order, no yes and no thanks: a question over a pasted line, or a line about whose words follow. */
   let onlyYes = true, yes = false, told = false, mixed = asksText(said.before || (said.unseen ?? ""), known) ? "The question before it asked what to write, so this may be the text." : null;
   // "???" or "..." alone: no word to read.
   if (text.trim() && !/[\p{L}\p{N}]/u.test(text)) no(true);
   for (const { s, end } of sentences(text)) {
-    const named = tokensIn(s).map(i => refs[i]!), asks = end.includes("?") && !POLITE.test(s);
-    const unclear = () => { no(true); onlyYes = false; talk.unclear = true; };
+    const named = names = tokensIn(s).map(i => refs[i]!), asks = end.includes("?") && !POLITE.test(s);
+    const unclear = () => { if (one?.kind === "unclear" && one.bare) names = []; no(true); onlyYes = false; talk.unclear = true; };
     const one = s ? sentence(s, refs, !!known.own) : null;
     if (one?.kind === "read" && !one.orders.length && !one.yes && known.own && onlyWork(s)) onlyYes = false;
     else if (one) {
@@ -387,6 +390,14 @@ const namesAll = (act: Act, names: readonly string[], text: string): boolean => 
 const DOES: Record<Verb, string> = { merge: "merge it", "merge-when-ready": "merge it when it's ready", "fast-track": "fast-track it", approve: "approve it", unapprove: "take back your approval", review: "send this review", "request-changes": "request changes", reply: "post this reply", close: "close it", archive: "archive it", report: "file it",
   open: "open it", ready: "mark it ready for review", draft: "turn it back into a draft", "ask-review": "ask for this review", "unask-review": "take back this review request", label: "add this label", unlabel: "remove this label", assign: "assign it", unassign: "unassign it", retarget: "change its base branch", resolve: "resolve this thread", reopen: "reopen it", comment: "comment on it", update: "update it" };
 export const NOT_SAID = (v: Verb) => `You haven't said to ${DOES[v]}.`;
+
+/**
+ * a-later-no-ends-a-press: whether they said no after `since`, which ends a press that wasn't used yet as it would end an
+ * order of theirs. It is about what it names, and about everything when it names nothing. A sentence that can't be read ends
+ * an order whatever it is about, and a press only where it names the pull request and says more than its name: a press was clearer. A pick is a card's answer.
+ */
+export const saidNoSince = (messages: readonly Said[], target: Target, since: number, known: Known): boolean => messages.some(m => !m.picked && !m.brief && !(m.at !== undefined && m.at <= since)
+  && read(m, known, { before: m.before, own: [], unclear: false }).some(e => e.kind === "no" && ((!e.unsure && !e.refs.length) || (e.unsure ? e.names : e.refs).some(r => is(r, target, known, m.before) !== false))));
 
 /** Which of their messages allows each target, or why none does. The order they wrote in decides: a later no takes it back. */
 export function coveredBy(messages: readonly Said[], act: Act, known: Known): Cover[] {

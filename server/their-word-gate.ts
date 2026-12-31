@@ -14,7 +14,7 @@ import { writeFileAtomic } from "./atomic-write";
 import { agentDid, idsOf, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
 import { BARE_COMPACT, judgedAt, maybeTheirs, replyWords, saidBefore, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
-import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
+import { coveredBy, saidNoSince, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
  * the-assistant-acts-on-their-word (docs/overseer.md): right before one of Follow-up's own tools merges, posts, closes
@@ -298,6 +298,19 @@ export class TheirWord {
     if (failed.length && (!act.texts?.length || act.verb === "report")) await this.giveBack(covers.filter(c => failed.includes(c.target.key)), act).catch(() => undefined);
     await this.settle(act, only("went")).catch(() => undefined);
     return out;
+  }
+
+  /**
+   * a-later-no-ends-a-press: the targets they said no to, to this agent or one above it, after `since` of each. A chat that
+   * can't be read back that far may hold one, so it counts as a no; one that can't be read at all throws.
+   */
+  async saidNo(caller: string, targets: readonly Target[], since: ReadonlyMap<string, number>, as: Pick<WordAs, "own" | "ended" | "family">): Promise<string[]> {
+    const known = { ...await this.d.known(), own: as.own ?? [], ended: as.ended ?? [] }, oldest = Math.min(...since.values());
+    for (const limit of [...TAILS, FAR]) {
+      const { said, cut } = await this.messages(caller, limit, as.family ?? [], false);
+      if ([...cut.values()].every(from => from <= oldest)) return targets.filter(t => saidNoSince(said, t, since.get(t.key.toLowerCase()) ?? -Infinity, known)).map(t => t.key.toLowerCase());
+    }
+    return targets.map(t => t.key.toLowerCase());
   }
 
   /** Theirs to this agent, and with `family` to the agents above it, in the order they wrote them: a later no takes back what an earlier one allowed. `cut`: the chats with rows before these that weren't read, and when the oldest one that was is from. */
