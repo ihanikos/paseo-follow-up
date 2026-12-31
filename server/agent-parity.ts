@@ -282,7 +282,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     guard: (a, caller) => a.agentIds?.includes(caller) ? "inbox_act is for other agents' rows, not your own." : null },
   // Questions: the developer's answer to another agent's question
   { name: "answer_question", rpc: "follow.answer-question", kind: "planned",
-    input: z.strictObject({ workspaceId: id.optional(), questionId: z.string().regex(QUESTION_REF).optional(), choice: z.string().trim().min(1).max(200).optional(), words: z.string().trim().max(2000).optional(), images: imagePaths, ...confirm }),
+    input: z.strictObject({ workspaceId: id.optional(), questionId: z.string().regex(QUESTION_REF).optional(), choice: z.string().trim().min(1).max(2000).optional(), words: z.string().trim().max(2000).optional(), images: imagePaths, ...confirm }),
     toRpc: a => ({ workspaceId: a.workspaceId, questionId: a.questionId, choice: a.choice, words: a.words, action: "send", ...(a.images ? { images: a.images } : {}) }) },
   // dismissing-anything-in-needs-you-sends-the-agent-nothing: the small x on every Needs-you item and brief.
   { name: "dismiss_item", rpc: "follow.dismiss", kind: "planned",

@@ -66,6 +66,15 @@ test("decisions: a typed letter answers the decision it replies to, or the chat'
   assert.equal(await d.claims(CHAT, null, "a"), false, "answered: nothing open");
 });
 
+test("decisions: a reply to a question without options is its answer, whatever its length, never Something else", async t => {
+  for (const words of ["Slowly", "Start with the export. ".repeat(86).trim()]) {
+    const { d, answers } = await setup(t);
+    assert.equal(await d.forward(ROUTE, "agent-uploads", "ws-uploads", { ...Q, options: [], recommend: null }), true);
+    assert.equal(await d.typed(CHAT, 31001, words), null);
+    assert.deepEqual(answers, [["ws-uploads", "Q7", words, undefined]]);
+  }
+});
+
 test("decisions: a reply in the developer's own words records Something else with them; a wrong letter gets a hint", async t => {
   const { d, edits, answers } = await setup(t);
   await d.forward(ROUTE, "agent-uploads", "ws-uploads", Q);

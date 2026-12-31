@@ -614,7 +614,7 @@ export class TelegramDecisions<C extends number | string = number> {
         return x.stale ? this.stale(x) : x.closed ? this.text.decisionClosed : this.text.decisionAlready;
       }
       if (option?.hidden && !words?.trim()) return this.text.decisionNotWhole;
-      try { await this.o.answer(x.workspaceId, x.questionId, letter, words, option && { starts: option.starts, label: option.label, whole: !!option.whole && !option.hidden }); } catch (error) {
+      try { await this.o.answer(x.workspaceId, x.questionId, ...(x.options.length || !words ? [letter, words] as const : [words, undefined] as const), option && { starts: option.starts, label: option.label, whole: !!option.whole && !option.hidden }); } catch (error) {
         if (error instanceof CardChanged) return this.sendAnew(s, x, error.question);
         if (error instanceof NotWhole) return this.text.decisionNotWhole;
         // Answered or closed in Paseo a moment ago: the store's change updates the message.

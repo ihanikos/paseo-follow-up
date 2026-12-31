@@ -88,7 +88,8 @@ export function patchDraft(prev: QuestionDraft | undefined, patch: Partial<Omit<
 }
 
 /** What a question's form starts from when nothing is drafted: a failed send's payload, else the recorded answer. */
-export function seedDraft(seed: { choice?: string | null; words?: string | null; /** How many images went with them, or which. */ images?: number | readonly unknown[] } | null | undefined): Pick<QuestionDraft, "choice" | "words"> {
+export function seedDraft(seed: { choice?: string | null; words?: string | null; /** How many images went with them, or which. */ images?: number | readonly unknown[] } | null | undefined, /** The question has no options: its answer is what was typed. */ free = !!seed?.choice && !/^(?:[A-Z]|other)$/.test(seed.choice)): Pick<QuestionDraft, "choice" | "words"> {
+  if (free && seed?.choice) return { choice: null, words: ourLine(seed.choice, seed.images) ? "" : seed.choice };
   return { choice: seed?.choice ?? null, words: ourLine(seed?.words, seed?.images) ? "" : seed?.words ?? "" };
 }
 

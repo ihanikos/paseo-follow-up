@@ -6,7 +6,7 @@
  * the pill, Catch up and the chat card agree at once, from one rule, and nothing moves when the server's copy lands.
  * A failed send drops the overlay (the entry keeps its error), so the question is open again with what was typed.
  */
-import type { Question } from "./questions";
+import { storedAnswer, type Question } from "./questions";
 import { askEnded } from "./ask-ended";
 
 /** What the developer did with the answer: Send (and Done). Copy and Put in chat are drafts, never held (invariant 292). */
@@ -67,9 +67,10 @@ export type Landed = "landed" | "moot" | "missing";
  * "moot": the question was answered otherwise or closed meanwhile, so nothing is left to send. "missing": the server
  * has no answer, and the failure stands. `q` is the server's copy (follow.get), null when it isn't there.
  */
-export function answerLanded(q: { answer?: { choice: string; words?: string | null; by?: string } | null; closed?: unknown } | null | undefined, sent: { choice: string; words?: string }): Landed {
+export function answerLanded(q: { options?: readonly unknown[]; answer?: { choice: string; words?: string | null; by?: string } | null; closed?: unknown } | null | undefined, sent: { choice: string; words?: string }): Landed {
   if (!q) return "missing";
   const a = q.answer;
+  sent = storedAnswer({ options: (q.options ?? []) as never }, sent.choice, sent.words);
   // The worker's normalChoice: "Something else" is recorded as `other`.
   const norm = (c: string) => { const t = c.trim().toLowerCase(); return t === "something else" ? "other" : t; };
   if (a) return norm(a.choice) === norm(sent.choice) && (a.words ?? "").trim() === (sent.words ?? "").trim() ? "landed" : "moot";
