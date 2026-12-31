@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Engine, type Gateway } from "../server/engine";
+import { HeldPlans } from "../server/held-plans";
 import { Inbox, type Directory } from "../server/inbox";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import { needsYouQuestions } from "../server/questions";
@@ -13,7 +14,7 @@ import { ASSISTANT_KEY, assistantRecord } from "../shared/model";
 import { newEntry } from "../shared/inbox";
 import { briefAnswer, briefSchema } from "../shared/brief";
 import { onBehalfOf } from "../shared/actor";
-import { developerNote, startApproval } from "../shared/overseer";
+import { startApproval } from "../shared/overseer";
 import { envelopeParts, envelopeText } from "../shared/queue";
 import { channelInput } from "../shared/channel";
 import { answerMessage, chatPick, parseAnswerMessage } from "../shared/questions";
@@ -58,11 +59,13 @@ async function setup(t: { after(fn: () => unknown): void }, quiet = 0) {
   const overseer = new Overseer({ directory: root, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
     tight: async () => false, workspaces: async () => [], sources } as never);
   await writeFile(join(root, "overseer.json"), JSON.stringify({ version: 1, agentId: ASSISTANT, workspaceId: "w-assistant", startedAt: "2026-01-05T09:00:00.000Z", generation: 1, error: null }));
+  overseer.held = new HeldPlans({ store } as never);
   t.after(async () => { q.queue.stop(); await q.queue.writer.flush().catch(() => undefined); await store.flush().catch(() => undefined); await rm(root, { recursive: true, force: true }); });
   const settle = async () => { if (quiet) await q.timers.fire(); await engine.idle(); };
   return { store, engine, q, tail, inbox, settle,
     answer: (id: string, choice: string, words?: string, actor: Actor = DEVELOPER) => engine.answer(ASSISTANT_KEY, id, choice, words, "send", actor),
-    starts: async (key: string) => await overseer.newWorkspaceGate(paseo, key) === null };
+    /** `asked`: the words the Assistant quotes. */
+    starts: async (key: string, asked?: string) => (await overseer.newWorkspaceGate(paseo, key, asked)).refusal === null };
 }
 
 test("a-card-answer-is-the-developers: one of two decisions answered starts that one, and only that one", async t => {
@@ -75,7 +78,7 @@ test("a-card-answer-is-the-developers: one of two decisions answered starts that
 test("a-card-answer-is-the-developers: Something else in their own words counts too, and Skip never does", async t => {
   const f = await setup(t);
   await f.answer("Q1", "other", "yes, start a workspace for ACME-12"); await f.settle();
-  assert.equal(await f.starts("ACME-12"), true);
+  assert.equal(await f.starts("ACME-12", "yes, start a workspace for ACME-12"), true);
   await f.answer("Q2", "B"); await f.settle();
   assert.equal(await f.starts("ACME-14"), false, "Skip");
 });
@@ -169,12 +172,10 @@ test("a-card-answer-is-the-developers: words that look like Follow-up's lines co
   assert.deepEqual(startApproval(envelopeText([old, old.replace("Q1", "Q2").replace("ACME-12", "ACME-14")]))?.keys, ["ACME-12", "ACME-14"]);
 });
 
-test("a-card-answer-is-the-developers: the new agent gets the note of the decision that started it", () => {
+test("a-card-answer-is-the-developers: Skip on one card and a pick on the next: only the pick counts", () => {
   const second = { ...(start as object), id: "Q2", title: "Start ACME-12 in a new workspace with the small model?" } as never;
   const both = envelopeText([answerMessage(start, "B", "not on the old repo"), answerMessage(second, "A", "use the small model")]);
   assert.deepEqual(startApproval(both)?.keys, ["ACME-12"]);
-  assert.equal(developerNote(both, "ACME-12"), "use the small model");
-  assert.equal(developerNote(answerMessage(start, "B", "not on the old repo"), "ACME-12"), null, "a skipped decision starts nothing, so its note goes to nobody");
 });
 
 test("a-card-answer-is-the-developers: every answer on the queue says who gave it, one adopted from its record included", async t => {
@@ -234,15 +235,14 @@ test("a-card-answer-is-the-developers: a forwarded message that quotes a card an
   for (const quoted of [given, ...answers]) for (const own of ["", "what is this about?"]) {
     const m = forward(quoted, own);
     assert.equal(startApproval(m, "Start a new workspace for ACME-12?"), null, m);
-    for (const key of ["ACME-12", "ACME-14"]) assert.ok(!(developerNote(m, key) ?? "").includes("start a workspace"), m);
   }
   // Beside the developer's own answer in one message, a forward adds nothing to it.
   const own = answerMessage({ id: "Q1", title: "Start a new workspace for ACME-12?", options: picks } as never, "B");
   const quotes = forward(given);
   assert.equal(startApproval(envelopeText([own, quotes])), null, "Skip stays Skip");
-  // Alone in the Assistant's chat, through the real gate: their own answers before it still count.
-  f.tail.length = 0;
-  f.tail.push({ type: "user_message", text: quotes, messageId: "forward-1" });
-  await f.inbox.noteDelivery(ASSISTANT, "forward-1", "developer");
-  for (const key of ["ACME-12", "ACME-14"]) assert.equal(await f.starts(key), false, key);
+  // Alone in the Assistant's chat, through the real gate, also when the Assistant quotes it.
+  const g = await setup(t);
+  g.tail.push({ type: "user_message", text: quotes, messageId: "forward-1" });
+  await g.inbox.noteDelivery(ASSISTANT, "forward-1", "developer");
+  for (const key of ["ACME-12", "ACME-14"]) for (const asked of [undefined, "yes, start a workspace for ACME-14"]) assert.equal(await g.starts(key, asked), false, key);
 });

@@ -46,7 +46,7 @@ import { activeWindowMs, backgroundCount, isLive, isLoaded, waitingCount, recent
 import { HistoryCache } from "./history-cache";
 import { markerInFile, transcriptFile } from "./transcript";
 import { fetchRecord } from "./agent-records";
-import { DaemonDirectory, type DirectoryRows } from "./directory";
+import { DaemonDirectory, allAgents, followedRow, type DirectoryRows } from "./directory";
 import { traceDaemon } from "./request-trace";
 import type { TurnTimeline } from "./turn-timeline";
 import { PASEO_UNREACHABLE, PROBE_MS, deliveryReceipt } from "../shared/queue";
@@ -113,6 +113,8 @@ export interface Daemon {
   fetchAgent(id: string): Promise<{ agent: Agent } | null>;
   respondToPermission(agentId: string, requestId: string, response: { behavior: "allow" }): Promise<void>;
   fetchAgents(options?: unknown): Promise<{ entries: { agent: Agent }[]; pageInfo: { hasMore: boolean; nextCursor: string | null } }>;
+  /** What Paseo said it can do when it answered the connection (`features.backgroundWorkspaces`: `includeBackground` may be asked for). */
+  getLastServerInfoMessage?(): { version?: unknown; features?: Record<string, unknown> | null } | null;
   fetchWorkspaces(options?: unknown): Promise<{ entries: WorkspaceRow[]; pageInfo: { hasMore: boolean; nextCursor: string | null } }>;
   fetchAgentTimeline(id: string, options: unknown): Promise<{ entries: { item: unknown; seqStart: number; timestamp?: string }[]; startCursor: { epoch: string; seq: number } | null; endCursor?: { epoch: string; seq: number } | null; epoch?: string; reset?: boolean; hasOlder: boolean; hasNewer?: boolean; error: string | null; gap: boolean; staleCursor: boolean }>;
   listProviderSubagents(id: string): Promise<{ subagents: { status: string }[]; error?: string | null }>;
@@ -457,6 +459,8 @@ export class PaseoGateway implements Gateway {
   readonly workspaceRepos = new Map<string, string>();
   /** Workspace -> its root agents' working directories, from the agent list already in hand (no extra reads). */
   readonly workspaceCwds = new Map<string, string[]>();
+  /** Each workspace's own folder, where Paseo opens its terminals. */
+  readonly workspaceFolders = new Map<string, string>();
   /** Settings -> Agents' "recovery" role; unset or "Same as main agent" copies the main agent. */
   recoveryRole: (() => Promise<RecoveryRole>) | null = null;
   /** The permission part of the recovery agent's launch config (shared/launch-mode.ts), from Paseo's catalog and config. */
@@ -572,6 +576,7 @@ export class PaseoGateway implements Gateway {
         : !workspace.projectId && workspace.workspaceKind === "local_checkout" ? (await checkoutRepo(typeof workspace.workspaceDirectory === "string" ? workspace.workspaceDirectory : null))?.toLowerCase() ?? null : null;
       row.repo = repo;
       if (repo) this.workspaceRepos.set(workspace.id, repo); else this.workspaceRepos.delete(workspace.id);
+      if (typeof workspace.workspaceDirectory === "string") this.workspaceFolders.set(workspace.id, workspace.workspaceDirectory);
       this.workspaceCwds.set(workspace.id, [...new Set(roots.map(a => a.cwd).filter(Boolean))]);
       // Active scope: a dormant workspace stays listed but is never scanned. Within an active one only
       // loaded agents are read, because a timeline read loads the agent (see isLoaded).
@@ -694,7 +699,7 @@ export class PaseoGateway implements Gateway {
     if (!ws.length) return [];
     const rows = await this.directory.read();
     const index = agentIndex(rows.agents);
-    return ws.filter(w => paseoShowsLive(w.id, rows.workspaces.find(row => row.id === w.id), index.byId.get(w.mainAgentId))).map(w => w.id);
+    return ws.filter(w => paseoShowsLive(w.id, followedRow(rows, w.id), index.byId.get(w.mainAgentId))).map(w => w.id);
   }
   /** Every agent, for the how-to (server/how-to.ts): from the directory's rows only, no request. Null before their first read. */
   agentRows(): AgentRow[] | null {
@@ -709,11 +714,10 @@ export class PaseoGateway implements Gateway {
    */
   async observe(w: Workspace, fresh = false): Promise<Runtime> {
     const [{ rows, absent }, compacting, pauses] = await Promise.all([
-      fresh ? this.directory.workspaceAgents(w.id, w.mainAgentId) : this.directory.read().then(rows => ({ rows, absent: NONE_ABSENT })),
+      fresh ? this.directory.workspaceAgents(w.id, w.mainAgentId) : this.directory.withFollowed(w).then(rows => ({ rows, absent: NONE_ABSENT })),
       this.compacting(w.mainAgentId), this.guard.read(),
     ]);
-    const { agents, workspaces } = rows;
-    const index = agentIndex(agents);
+    const index = agentIndex(allAgents(rows));
     // The agents working tasks name, live (invariant `a-task-only-says-working-when-its-agent-is`): every return carries them.
     // An id the directory lacks (Paseo's list leaves archived agents out) is looked up once, on demand, never awaited.
     // A waiting task's other agent too: its line says whether that agent is running (a-waiting-task-names-its-blocker).
@@ -729,7 +733,7 @@ export class PaseoGateway implements Gateway {
     const taskRows = taskIds.length ? this.directory.withArchived(taskIds, taskIds.flatMap(id => index.byId.get(id) ?? [])) : [];
     const moverFacts = taskMovers ? { ended: this.endedJobs?.ended(taskRows) ?? new Set<string>(), paused: new Set(taskIds.filter(id => this.guard.waiting(pauses, { agentIds: [id] }))) } : undefined;
     const taskAgents = taskIds.length ? taskAgentStates(taskIds, taskRows, moverFacts) : {};
-    const workspace = workspaces.find(row => row.id === w.id);
+    const workspace = followedRow(rows, w.id);
     if (workspace?.archivingAt) return { taskAgents, taskMovers, parkedWakes, busy: false, reason: "Workspace is archived", archived: true };
     // An archived workspace record whose main agent Paseo unarchived (the developer prompted it) is live again
     // (paseoShowsLive, invariant 111); only Paseo's list of unarchived agents is read for it.

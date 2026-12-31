@@ -264,7 +264,7 @@ const running = name => ({ name, status: "IN_PROGRESS", conclusion: null });
 function pulls() {
   return {
     141: { title: "Add the retry schedule table", state: "MERGED", author: "dana", checks: [ok("test"), ok("lint")] },
-    142: { title: "Retry failed charges with exponential backoff", state: "OPEN", author: "dana", reviewers: ["ravi"], checks: [failed("test"), ok("lint"), ok("typecheck")] },
+    142: { title: "Retry failed charges with exponential backoff", state: "OPEN", author: only.includes("answers-card") ? "fixture-kai" : "dana", reviewers: ["ravi"], checks: [failed("test"), ok("lint"), ok("typecheck")] },
     143: { title: "Send the dunning email after the last retry", state: "OPEN", author: "dana", base: "branch-142", approved: true, reviewed: ["ravi"], checks: [ok("test"), ok("lint"), ok("typecheck")] },
     // merge-click only: a three-PR stack, every PR approved and green, so one click merges all three.
     250: { title: "Add the export filter model", state: "OPEN", author: "dana", approved: true, reviewed: ["ravi"], checks: [ok("test"), ok("lint")] },
@@ -2634,14 +2634,14 @@ async function seed({ call, home }) {
   // A fixed (empty) project folder: Paseo derives the project's avatar color from it, so a random temp path would
   // recolor the sidebar on every run.
   // Two projects, so the sidebar and Quiet's folds don't read as one repo.
-  const repos = {};
+  const repos = {}, cloned = only.includes("pr-now") || wants("git-projects");
   // New (`--only new`) starts worktrees, so its projects are Git repositories on main, in folders of their own.
   for (const name of ["app", "web", ...(wants("repo-ops") ? ["ops"] : []), ...(only.includes("updates") ? ["lab", "ops", "docs"] : [])]) {
-    repos[name] = join(tmpdir(), only.includes("pr-now") ? "follow-up-shots-fixture-pr-now" : only.includes("new") ? "follow-up-shots-fixture-new" : "follow-up-shots-fixture", name); await fs.mkdir(repos[name], { recursive: true });
-    if ((only.includes("new") || only.includes("pr-now")) && !existsSync(join(repos[name], ".git"))) {
+    repos[name] = join(tmpdir(), cloned ? "follow-up-shots-fixture-pr-now" : only.includes("new") ? "follow-up-shots-fixture-new" : "follow-up-shots-fixture", name); await fs.mkdir(repos[name], { recursive: true });
+    if ((only.includes("new") || cloned) && !existsSync(join(repos[name], ".git"))) {
       const git = (...a) => exec("git", ["-C", repos[name], ...a], { timeout: 30000 });
       await git("init", "-q", "-b", "main");
-      if (only.includes("pr-now")) await git("remote", "add", "origin", `https://github.com/example/${name}.git`); await fs.writeFile(join(repos[name], "README.md"), `# example/${name}\n`);
+      if (cloned) await git("remote", "add", "origin", `https://github.com/example/${name}.git`); await fs.writeFile(join(repos[name], "README.md"), `# example/${name}\n`);
       await git("add", "."); await git("-c", "user.name=Dana", "-c", "user.email=dana@example.com", "commit", "-q", "-m", "init");
     }
     // --parity-review: "app" has its own icon (an invented mark), so Paseo 0.21's ProjectIcon shows a real one beside
@@ -7161,12 +7161,12 @@ function prsSearchReply(variables = {}) {
   const green = [check("test"), check("lint"), check("build")];
   const person = (login, name) => ({ __typename: "User", login, name });
   const node = ({ repo = "example/app", n, title, author = ["kai-dev", "Kai Doe"], hours = 3, pushed = hours + 0.5, base = "main", head = `kai/change-${n}`, add = 120, del = 30, files = 6,
-    decision = "REVIEW_REQUIRED", merge = "BLOCKED", draft = false, checks = green, asked = [], reviews = [], threads = [], labels = [], merged = null, auto = false, permission = "WRITE", entry = null, events = [], baseRef = null }) => ({
+    decision = "REVIEW_REQUIRED", merge = "BLOCKED", draft = false, checks = green, asked = [], waited = hours + 26, reviews = [], threads = [], labels = [], merged = null, auto = false, permission = "WRITE", entry = null, events = [], baseRef = null }) => ({
     number: n, title, url: `https://github.com/${repo}/pull/${n}`, state: merged ? "MERGED" : "OPEN", isDraft: draft,
-    updatedAt: iso(hours), mergedAt: merged ? iso(merged) : null, additions: add, deletions: del, changedFiles: files, baseRefName: base, headRefName: head, headRefOid: `7d1e${n}a`,
+    createdAt: iso(waited + 30), updatedAt: iso(hours), mergedAt: merged ? iso(merged) : null, additions: add, deletions: del, changedFiles: files, baseRefName: base, headRefName: head, headRefOid: `7d1e${n}a`,
     author: { login: author[0], name: author[1] }, repository: { nameWithOwner: repo, viewerPermission: permission, defaultBranchRef: { name: "main" }, mergeQueue: PRS_FIXTURE.queue && repo === "example/web" ? { id: "MQ_web" } : null, queueLabels: { nodes: PRS_FIXTURE.queue && repo === "example/app" ? [{ name: "merge-queue", description: "Graphite merge queue" }] : [] } },
     reviewDecision: decision, mergeStateStatus: merge, mergeable: merge === "DIRTY" ? "CONFLICTING" : "MERGEABLE", isInMergeQueue: !!entry, autoMergeRequest: auto ? { enabledAt: iso(1) } : null,
-    mergeQueueEntry: entry, queueEvents: { nodes: events.map(([kind, h, extra]) => ({ __typename: kind, createdAt: iso(h), ...extra })) },
+    mergeQueueEntry: entry, queueEvents: { nodes: [{ __typename: "PullRequestCommit", commit: { committedDate: iso(pushed) } }, ...asked.map(requestedReviewer => ({ __typename: "ReviewRequestedEvent", createdAt: iso(waited), requestedReviewer })), ...events.map(([kind, h, extra]) => ({ __typename: kind, createdAt: iso(h), ...extra }))] },
     commits: { nodes: [{ commit: { committedDate: PRS_PUSHED[n] ? new Date(PRS_PUSHED[n]).toISOString() : iso(pushed), statusCheckRollup: { contexts: { nodes: checks } } } }] },
     reviewRequests: { nodes: asked.map(r => ({ requestedReviewer: r })) },
     latestReviews: { nodes: reviews.map(([who, state, h]) => ({ state, submittedAt: iso(h), author: who })) },
@@ -7445,7 +7445,7 @@ function prsDetailReply(number) {
   const body = prsBody(number);
   const html = number === 2210 || number === 2205 ? `<p>…</p><img src="https://private-user-images.githubusercontent.com/1/${id}.png?jwt=fixture-signed" alt="${number === 2210 ? "Delivery log with retries" : "Plan queries per request, before and after"}">` : "<p>A short change.</p>";
   const files = PRS_FILES.get(number) ?? [];
-  return { data: { repository: { pullRequest: { id: `PR_${number}`, ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
+  return { data: { repository: { pullRequest: { id: `PR_${number}`, ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, ...(RS_ON ? { reviews: RS.started(number) } : {}), reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
     files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions, ...prsViewed(path) })) } } } } };
 }
 /**
@@ -7501,7 +7501,8 @@ function prsReviewWrite(query, variables) {
   if (/addPullRequestReviewThread\(/.test(query)) {
     const n = PRS_PENDING.get(variables?.review); if (!n) return { data: null, errors: [{ message: "Could not resolve to a node with the global id." }] };
     const list = prsThreadList(n); const id = `PRRT_d${list.length + 1}`;
-    list.push({ id, path: variables.path, line: null, isResolved: false, isOutdated: false, viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: true,
+    const at = Number(/\bline: (\d+)/.exec(query)?.[1]) || null, from = Number(/\bstartLine: (\d+)/.exec(query)?.[1]) || null;
+    list.push({ id, path: variables.path, line: at, ...(at ? { originalLine: at, startLine: from, diffSide: /\bside: LEFT\b/.test(query) ? "LEFT" : "RIGHT" } : {}), isResolved: false, isOutdated: false, viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: true,
       comments: [{ id: `c_${id}`, body: variables.body, createdAt: new Date(BASE + VIEW).toISOString(), url: `https://github.com/example/app/pull/${n}#discussion_${id}`, author: { login: "kai-dev", name: "Kai Doe" } }] });
     return { data: { addPullRequestReviewThread: { thread: { id } } } };
   }
@@ -7746,19 +7747,25 @@ function prsHandle({ path, body }) {
   // act-link (invariant 440): the page's own search hits the limit too, so the page header warns (See GitHub use →).
   if (PRS_SEARCH_LIMITED && isPageSearch(body.query)) return { status: 200, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(PRS_SEARCH_LIMITED / 1000)), "x-ratelimit-resource": "graphql" }, body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit already exceeded for user ID 1." }] } };
   if (isPageSearch(body.query)) return { status: 200, body: rememberSearch(prsSearchReply(body.variables), PRS_KNOWN) };
+  // What a prepared answer is checked against right before it goes out (server/pr-inbox.ts tailsQuery): threads by id, their newest comments.
+  if (/on PullRequestReviewThread \{ id isResolved viewerCanReply/.test(body.query)) {
+    const ids = JSON.parse(/nodes\(ids: (\[[^\]]*\])\)/.exec(body.query)[1]), all = [...PRS_THREADS.values()].flat();
+    return { status: 200, body: { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: ids.map(id => { const t = all.find(t => t.id === id); return t ? { ...t, comments: { nodes: t.comments.slice(-10) } } : null; }) } } };
+  }
   if (isNodesRead(body.query)) return { status: 200, body: nodesReply(body.variables?.ids, PRS_KNOWN) };
   if (PRS_FIXTURE.next && /checkSuites\(first:5,filterBy/.test(body.query)) return { status: 200, body: { data: { repository: { pullRequest: { commits: { nodes: [{ commit: { checkSuites: { nodes: [{ checkRuns: { nodes: [{ summary: PRS_FIXTURE.next, startedAt: "2026-03-01T00:00:00Z" }] } }] } } }] } } } } } };
   if (PRS_FIXTURE.detect && /\blanded:pullRequests\(/.test(body.query)) return { status: 200, body: { data: { repository: PRS_FIXTURE.detect } } };
   // prs-limit (invariant 438): GitHub's GraphQL limit, as it answers it (HTTP 200, RATE_LIMITED, x-ratelimit-reset).
   if (PRS_LIMIT_RESET && /\bbodyHTML\b/.test(body.query)) return { status: 200, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(PRS_LIMIT_RESET / 1000)), "x-ratelimit-resource": "graphql" }, body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit already exceeded for user ID 1." }] } };
   if (PRS_FIXTURE.words && /\bissue\(number:/.test(body.query)) return { status: 200, body: { data: { repository: { issue: PRS_FIXTURE.words.issue } } } };
-  if (/\bbodyHTML\b/.test(body.query)) return { status: 200, body: prsDetailReply(Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1])) };
+  // A reply asks for its own bodyHTML too: that is a write, answered below.
+  if (/\bbodyHTML\b/.test(body.query) && !/\bmutation\b/.test(body.query)) return { status: 200, body: prsDetailReply(Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1])) };
   if (/\bmutation\b/.test(body.query) && /addPullRequestReviewThread\(/.test(body.query)) return { status: 200, body: prsReviewWrite(body.query, body.variables) };
   if (/\bmutation\b/.test(body.query) && /ReviewThread/.test(body.query)) return { status: 200, body: prsThreadWrite(body.query, body.variables) };
   // prs-review: Submit's read of the PR (no bodyHTML) and its one addPullRequestReview.
   if (/reviews\(states: \[PENDING\]/.test(body.query) && !/\bmutation\b/.test(body.query)) {
     const n = Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1]);
-    return { status: 200, body: { data: { repository: { pullRequest: { id: `PR_${n}`, state: "OPEN", headRefOid: `7d1e${n}a`, viewerDidAuthor: n === 2201, body: prsBody(n), reviews: { nodes: [] },
+    return { status: 200, body: { data: { repository: { pullRequest: { id: `PR_${n}`, state: "OPEN", headRefOid: `7d1e${n}a`, viewerDidAuthor: n === 2201, body: prsBody(n), reviews: RS_ON ? RS.started(n) : { nodes: [] },
       files: { nodes: (PRS_FILES.get(n) ?? []).map(([path, changeType]) => ({ path, changeType })) } } } } } };
   }
   if (/\bmutation\b/.test(body.query) && /PullRequestReview\(/.test(body.query)) return { status: 200, body: prsReviewWrite(body.query, body.variables) };
@@ -8545,6 +8552,7 @@ const kit = {
   PRS_LOAD_LOG,
   PRS_PUSHED,
   PRS_REVIEWS_SENT,
+  PRS_THREADS,
   get PRS_SEARCH_LIMITED() { return PRS_SEARCH_LIMITED; }, set PRS_SEARCH_LIMITED(v) { PRS_SEARCH_LIMITED = v; },
   get PRS_SLOW_MS() { return PRS_SLOW_MS; }, set PRS_SLOW_MS(v) { PRS_SLOW_MS = v; },
   PRS_UNREAD,

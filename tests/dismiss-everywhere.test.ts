@@ -180,12 +180,12 @@ test("the row: every kind draws the x top right, and it sends only follow.dismis
     const orig = console.error; console.error = () => {};
     try { await act(() => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(NeedsYouList, { workspace: w, theme, compact: true, now: clock, ...(k.kind === "person" ? { rows: items } : {}), actions: { after: () => { moved++; } } }))); }); }
     finally { console.error = orig; }
-    const xs = r.root.findAll(n => typeof n.props.onPress === "function" && /^Remove .*: it no longer needs you, and the agent isn't messaged$/.test(String(n.props.accessibilityLabel ?? "")));
+    const xs = r.root.findAll(n => typeof n.props.onPress === "function" && /^Remove .*: it no longer needs you$/.test(String(n.props.accessibilityLabel ?? "")));
     const labels = [...new Set(xs.map(n => n.props.accessibilityLabel))];
     assert.equal(labels.length, items.length, `${k.kind}: one x per row`);
     rpcCalls.length = 0;
     // Two clicks in place (dismiss-takes-two-clicks-in-place): the first arms the x and sends nothing.
-    const name = String(xs[0].props.accessibilityLabel).replace(/: it no longer needs you, and the agent isn't messaged$/, "");
+    const name = String(xs[0].props.accessibilityLabel).replace(/: it no longer needs you$/, "");
     await act(async () => { xs[0].props.onPress(); await new Promise(res => setTimeout(res, 20)); });
     assert.equal(rpcCalls.length, 0, `${k.kind}: one click sends nothing`);
     const armed = r.root.findAll(n => typeof n.props.onPress === "function" && n.props.accessibilityLabel === name);

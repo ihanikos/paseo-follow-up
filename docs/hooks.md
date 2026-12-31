@@ -7,7 +7,8 @@
 - **What it installs.** It writes `agent-hook.mjs` (from `server/hook-source.ts`, generated from
   `server/agent-hook.mjs`) into `plugin-data/follow-up/`. It adds one command per event to Claude Code's
   `~/.claude/settings.json` and Codex's `~/.codex/hooks.json` for SessionStart, UserPromptSubmit, PostToolUse and
-  Stop.
+  Stop. For PreToolUse on `Bash` and `Monitor` it adds `pr-guard.sh`, which asks the worker before a shell command that
+  names `gh`, `gt`, `glab` or `hub` ([prs.md](prs.md#the-shell)); a `claude -p` or `codex exec` an agent runs counts as that agent there.
 - **When it's written.** `AgentHooks.start()` rewrites `agent-hook.mjs` and the settings entries on every worker
   start (each plugin load or reload). `stop()` removes them at teardown.
 - **Reversible.** Entries end with `# paseo-follow-up-hook`, and `reconcileHooks` removes them.
@@ -210,8 +211,8 @@ and no due tasks. Invariant 179, a-hook-codex-doesnt-run-falls-back:
   model its MCP tools only when the model searches for one, so a tool's "read this first" never reaches it (2026-11-29:
   on Paseo 0.15.4 a Codex agent with unreviewed hooks got no Follow-up text at all, and given the ACP agents'
   `follow_session_instructions` it never looked and said it had none).
-- **Said once.** The checks step (Settings, and setup) shows one "Codex hooks" row while any of Follow-up's four hooks
-  doesn't run: Codex skips Follow-up's hooks until you approve them; type `/hooks` in Codex and approve the ones that run
+- **Said once.** The checks step (Settings, and setup) shows one "Codex hooks" row while any of Follow-up's five hooks
+  doesn't run: Codex skips Follow-up's hooks until you approve them; type `/hooks` in Codex and approve the ones that name
   `agent-hook.mjs` (`toolsCheck`, `shared/onboarding.ts`).
 - **Not covered:** a `CODEX_HOME` set per agent in its own launch env rather than the provider's settings.
 

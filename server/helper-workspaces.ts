@@ -26,7 +26,7 @@ export class HelperWorkspaces {
     this.lock = untilLock(directory, () => {
       const mine = Object.entries(this.memo).filter(([id, m]) => before[id] !== m), memo: Record<string, { helper: boolean; real: boolean }> = { ...this.read(directory) };
       for (const [id, m] of mine) memo[id] = { helper: m.helper || !!memo[id]?.helper, real: m.real || !!memo[id]?.real };
-      this.memo = memo;
+      this.memo = this.kept(memo);
       if (mine.length) void this.save();
     });
   }
@@ -42,14 +42,17 @@ export class HelperWorkspaces {
       return kept;
     } catch { return {}; /* none yet */ }
   }
+  /** Within the limit, the oldest seen first out. */
+  private kept(memo: HelperMemo): HelperMemo {
+    const ids = Object.keys(memo);
+    return ids.length > this.limit ? Object.fromEntries(ids.slice(ids.length - this.limit).map(id => [id, memo[id]!])) : memo;
+  }
   /** Agents seen (any list, any state). Writes and tells `onChange` only when a workspace's mark moved. */
   see(agents: readonly (HelperAgentFacts & { workspaceId?: string | null })[]): void {
     let memo = this.memo;
     for (const a of agents) memo = seeAgent(memo, a);
     if (memo === this.memo) return;
-    const ids = Object.keys(memo);
-    if (ids.length > this.limit) memo = Object.fromEntries(ids.slice(ids.length - this.limit).map(id => [id, memo[id]!]));
-    this.memo = memo;
+    this.memo = this.kept(memo);
     void this.save();
     this.onChange();
   }

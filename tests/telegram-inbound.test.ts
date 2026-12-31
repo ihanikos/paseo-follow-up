@@ -13,6 +13,7 @@ import { fakeTelegram, type FakeTelegram } from "./support/fake-telegram";
 import { oggOpus } from "./support/ogg";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { untag } from "../server/telegram-html";
+import type { OutPicture } from "../server/telegram-pictures";
 import { until } from "./support/until";
 
 const DANA = 7001;
@@ -247,6 +248,22 @@ test("outbound: the filter hook can drop a send; HTML Telegram refuses goes as p
   assert.equal((await inbound.reply(DANA, "the PR merged", "k-retry", assistant)).sent, true);
   assert.equal((await inbound.reply(DANA, "the PR merged", "k-retry", assistant)).duplicate, true);
   assert.equal(fake.sent.length, before + 1);
+});
+
+test("outbound: a send hands back the words, captions, labels and notes that went, once: rules changed meanwhile don't touch them", async t => {
+  let rules = (body: string): string | null => body === "Drop" ? null : body.replaceAll("acme", "[hidden]");
+  const { fake, inbound } = await line(t, { filter: body => rules(body) });
+  const buttons = [[{ text: "Ship acme", data: "qa:t:A" }, { text: "Drop", data: "qa:t:B" }], [{ text: "L".repeat(70), data: "qa:t:C" }]];
+  const pictures: OutPicture[] = [pic(41, "acme before"), pic(42), { missing: "acme.png can't be read", name: "acme.png", caption: "acme after" }];
+  const went = await inbound.reply(DANA, "<b>acme</b> is ready", "k-went", { kind: "assistant" }, null, buttons, pictures);
+  rules = () => null;
+  const shown = (fake.sent.at(-1)!.options as { reply_markup: { inline_keyboard: { text: string }[][] } }).reply_markup.inline_keyboard;
+  assert.deepEqual(went.read, { text: "<b>[hidden]</b> is ready", captions: ["[hidden] before", "[hidden] after"], labels: [{ text: "Ship [hidden]", data: "qa:t:A" }, { text: shown[1]![0]!.text, data: "qa:t:C" }] });
+  assert.match(went.notes![0]!, /\[hidden\]\.png can't be read/);
+  const again = await inbound.reply(DANA, "<b>acme</b> is ready", "k-went", { kind: "assistant" }, null, buttons, pictures);
+  assert.deepEqual([again.duplicate, again.read], [true, undefined], "nothing went now, so there is nothing to show");
+  rules = body => body;
+  assert.deepEqual((await inbound.reply(DANA, "Done", "k-bare", { kind: "assistant" })).read, { text: "Done", captions: [], labels: [] });
 });
 
 test("outbound: the Assistant lists telegram_send directly; any acting agent reaches it through run_action", async () => {

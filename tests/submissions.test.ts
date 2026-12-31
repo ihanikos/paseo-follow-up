@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -151,6 +151,23 @@ test("only a missing record is an empty one: one that can't be read is never wri
   await writeFile(file, '{"example/app#4":{"ag');
   const again = trackPersistence(dir, new PrOpeners(dir, () => clock)); await again.note("glazer", ["example/app#9"]); await again.flush();
   assert.deepEqual([Object.keys(JSON.parse(await readFile(file, "utf8"))), await readFile(`${file}.unread`, "utf8")], [["example/app#9"], '{"example/app#4":{"ag']);
+});
+
+// a-failed-read-is-not-nothing: the list was taken for empty, then deleted.
+test("what the hook said is still there after a read of it failed", async t => {
+  const dir = await tempDir(t, "follow-openers-"), hooks = join(dir, "hook-state"), lines = join(hooks, OPENED_FILE); await mkdir(hooks);
+  const said = (agent: string, n: number) => `${JSON.stringify({ a: agent, l: [`https://github.com/example/app/pull/${n}`] })}\n`;
+  await writeFile(lines, said("glazer", 4)); await chmod(lines, 0);
+  if (await readFile(lines).then(() => true, () => false)) return t.skip("this user may read every file");
+  const o = trackPersistence(dir, new PrOpeners(dir, () => clock));
+  await assert.rejects(o.take(), /couldn't read .*EACCES/);
+  // Said meanwhile: it waits behind the first, and neither is lost.
+  await writeFile(lines, said("thrower", 5));
+  for (const f of await readdir(hooks)) await chmod(join(hooks, f), 0o600);
+  await o.take(); await o.take(); await o.flush();
+  const kept = JSON.parse(await readFile(join(dir, OPENERS_FILE), "utf8")) as Record<string, { agentId: string }>;
+  assert.deepEqual(Object.entries(kept).map(([k, v]) => [k, v.agentId]), [["example/app#4", "glazer"], ["example/app#5", "thrower"]]);
+  assert.deepEqual(await readdir(hooks), []);
 });
 
 test("nothing-from-before-the-lock-is-kept: an opener the previous worker saved as it stopped is still there after the next one", async t => {

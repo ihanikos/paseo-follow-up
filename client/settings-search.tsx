@@ -137,7 +137,7 @@ export function SettingsSearch({ theme, compact, category, open, children }: {
       {!compact && hits.length > 0 && <Text style={[t.small, { paddingHorizontal: 4 }]}>{tr("settings.search.toMoveEnterToOpenEscTo")}</Text>}
     </View>}
     {/* Hidden, not unmounted, while searching: clearing returns to the category exactly as it was. */}
-    <View testID={ROOT_ID} style={searching ? { display: "none" } : { gap: 18 }}>{children}</View>
+    <View testID={ROOT_ID} style={searching ? { display: "none" } : { gap: 24 }}>{children}</View>
   </View>;
 }
 

@@ -44,7 +44,7 @@ function gates(f: F) {
 async function halfStarted(f: F) {
   const [a, b] = [await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" }), await f.plan({ linear_keys: ["ACME-14"], project: "acme/app" })];
   const id = await f.card("Start both?", [{ label: "Yes", approves: [a.askPlanId!, b.askPlanId!] }, SKIP]), g = gates(f);
-  f.typed("start ACME-12 in a new workspace"); await f.confirm(a.askPlanId!); await g.begun(1);
+  f.asks("start ACME-12 in a new workspace"); await f.confirm(a.askPlanId!); await g.begun(1);
   return { id, back: async () => { g.fail(0); await until(async () => (await f.states(id)).every(s => s === "held")); f.world.creating = null; } };
 }
 const STALE = /has changed since, so nothing was done\. It was sent again as it is now\./;
@@ -70,7 +70,7 @@ for (const [channel, text] of LINES) {
     const f = await heldFixture(t), l = lineOf(f, channel, text);
     const [a, b] = [await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" }), await f.plan({ linear_keys: ["ACME-14"], project: "acme/app" })];
     const id = await f.card("Start both?", [{ label: "Yes", approves: [a.askPlanId!, b.askPlanId!] }, SKIP]); await l.forward(await f.question(id));
-    const g = gates(f); f.typed("start ACME-12 and ACME-14 in new workspaces");
+    const g = gates(f); f.asks("start ACME-12 and ACME-14 in new workspaces");
     await f.confirm(a.askPlanId!); await g.begun(1); await f.confirm(b.askPlanId!); await g.begun(2); await l.seen();
     g.fail(0); await until(() => f.reopened.length === 1); await l.forward(await f.question(id), true);
     assert.match(l.sent[1]!.words, /Start 1 workspace in acme\/app: ACME-12\b/);
@@ -86,7 +86,7 @@ for (const [channel, text] of LINES) {
     const f = await heldFixture(t), l = lineOf(f, channel, text);
     const [a, b] = [await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" }), await f.plan({ linear_keys: ["ACME-14"], project: "acme/app" })];
     const id = await f.card("Start both?", [{ label: "Yes", approves: [a.askPlanId!, b.askPlanId!] }, SKIP]); await l.forward(await f.question(id));
-    f.typed("start ACME-12 in a new workspace"); await f.confirm(a.askPlanId!); await f.settle();
+    f.asks("start ACME-12 in a new workspace"); await f.confirm(a.askPlanId!); await f.settle();
     await l.press(0); await f.settle();
     assert.equal(f.made.length, 2, "each once"); assert.equal(l.sent.length, 1);
   });
@@ -138,7 +138,7 @@ for (const [channel, text] of LINES) {
     for (const saw of [true, false]) {
       const f = await heldFixture(t), l = lineOf(f, channel, text), work = { task: "Give the export a refunds column.", title: "Refunds column", project: "acme/app" };
       const id = await f.card("Start on the refunds column?", [{ label: "Yes", approves: [(await f.plan(work)).askPlanId!] }, SKIP]);
-      await l.forward(await f.question(id)); f.typed(GO);
+      await l.forward(await f.question(id)); f.asks(GO);
       const dry = await f.plan({ ...work, task: `${work.task} Test it.` });
       const store = (f.parts.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store, was = store.mutate;
       store.mutate = async () => { store.mutate = was; if (saw) await l.seen(); throw new Error("disk full"); };
@@ -221,7 +221,7 @@ test("twelve on one option, eleven of them started: what the last agent is told 
   const f = await heldFixture(t), ids: string[] = [];
   for (let i = 0; i < 12; i++) ids.push((await f.plan({ linear_keys: [`ACME-${10 + i}`], project: "acme/app", task: `Page ${i}. ${"Keep the old totals there. ".repeat(8)}Never delete page ${i}.` })).askPlanId!);
   const id = await f.card("Start them all?", [{ label: "Yes", approves: ids }, SKIP]);
-  for (let i = 0; i < 11; i++) { f.typed(`start ACME-${10 + i} in a new workspace`); await f.confirm(ids[i]!); await f.settle(); }
+  for (let i = 0; i < 11; i++) { f.asks(`start ACME-${10 + i} in a new workspace`); await f.confirm(ids[i]!); await f.settle(); }
   const q = await f.question(id), last = plansOf(q).find(p => p.state === "held")!;
   assert.ok(q.options[0]!.consequence!.endsWith(last.view.brief), q.options[0]!.consequence);
   assert.ok(q.options[0]!.consequence!.length <= 600);

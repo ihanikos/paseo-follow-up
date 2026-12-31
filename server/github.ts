@@ -136,7 +136,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
     // when a newer run of the same workflow is on the head (a draft's run cancelled by the ready PR's): that one decides.
     const newest = new Map<number, number>();
     for (const c of checks) { const r = runOf(c); if (r) newest.set(r.workflow, Math.max(newest.get(r.workflow) ?? 0, r.run)); }
-    if (!checksRunning) cancelledChecks.push(...new Set(optionalCancelled.filter(c => { const r = runOf(c); return !r || r.run >= newest.get(r.workflow)!; }).map(c => c.name ?? c.context)));
+    if (!runningChecks.size) cancelledChecks.push(...new Set(optionalCancelled.filter(c => { const r = runOf(c); return !r || r.run >= newest.get(r.workflow)!; }).map(c => c.name ?? c.context)));
   }
   if (foreign) { checksPending = true; checksRunning = true; }
   const cancelled = cancelledChecks.filter(name => !failedChecks.includes(name));
@@ -567,12 +567,12 @@ export class Github {
     const inActions = (r: Run) => r.app?.slug === "github-actions";
     // REST doesn't say a check run's workflow: asked only when a failed job shares its name with another run's.
     const shared = all.some(r => failing(r) && inActions(r) && all.some(o => inActions(o) && o.name === r.name && o.check_suite?.id !== r.check_suite?.id));
-    const workflows = new Map<number, number>();
+    const workflows = new Map<number, { databaseId?: number; workflow: { databaseId: number } }>();
     if (shared) {
-      const read = await withGithub({ path: "pr-actions" }, () => this.api.rest(pr.repo, `repos/${pr.repo}/actions/runs?head_sha=${head}&per_page=${PAGE}`)) as { workflow_runs?: { check_suite_id?: number; workflow_id?: number }[] };
-      for (const w of read.workflow_runs ?? []) if (w.check_suite_id && w.workflow_id) workflows.set(w.check_suite_id, w.workflow_id);
+      const read = await withGithub({ path: "pr-actions" }, () => this.api.rest(pr.repo, `repos/${pr.repo}/actions/runs?head_sha=${head}&per_page=${PAGE}`)) as { workflow_runs?: { id?: number; check_suite_id?: number; workflow_id?: number }[] };
+      for (const w of read.workflow_runs ?? []) if (w.check_suite_id && w.workflow_id) workflows.set(w.check_suite_id, { databaseId: w.id, workflow: { databaseId: w.workflow_id } });
     }
-    const failed = latestChecks(all.map(r => ({ ...r, checkSuite: { app: { databaseId: r.app?.id }, workflowRun: { workflow: { databaseId: workflows.get(r.check_suite?.id ?? 0) } } } }))).filter(failing);
+    const failed = latestChecks(all.map(r => ({ ...r, checkSuite: { app: { databaseId: r.app?.id }, workflowRun: workflows.get(r.check_suite?.id ?? 0) } }))).filter(failing);
     const runs = new Map<string, string[]>(); const suites = new Map<number, string[]>();
     for (const r of failed) {
       const name = r.name ?? "check";

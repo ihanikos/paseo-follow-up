@@ -25,6 +25,8 @@ export const syncBookkeeping: string;
 export const syncCall: string;
 export const ENVELOPE_GUIDANCE: string;
 export const FIX_ONLY_LINE: string;
+export const ANSWER_THREADS: string;
+export const GITLAB_ANSWERS_WAIT: string;
 export const FIX_ONLY_LINE_GITLAB: string;
 export function batchParagraph(workflow: Workflow): string;
 export const NO_REVIEW_MERGE: string;

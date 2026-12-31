@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MOMENT_TOOLS, TOOL_PRESENTATION, followTimelineItem, createMomentLedger, type TimelineToolCall } from "../shared/chat";
+import { MOMENTS, TOOL_PRESENTATION, followTimelineItem, createMomentLedger, type TimelineToolCall } from "../shared/chat";
 import { followChatItem } from "../shared/moments";
 import { WAIT_TOOLS } from "../server/wait";
 
@@ -15,6 +15,7 @@ import * as mcp from "../server/mcp.mjs";
 process.env.FOLLOW_UP_HOOK_IMPORT = "1";
 const hook = await import("../shared/agent-text.mjs");
 // Every tool a session can list, plus every action: the bridge and the CLI still call an action by its own name.
+const MOMENT_TOOLS = Object.entries(TOOL_PRESENTATION).filter(([, how]) => how === "moment").map(([tool]) => tool);
 const ALL_TOOLS = [...new Set([...hook.TOOL_NAMES, ...[...mcp.tools, ...mcp.actionTools, ...mcp.overseerTools, ...mcp.lookupTools].map(t => t[0]).filter(n => n.includes("_")), ...WAIT_TOOLS])];
 
 /** Every spelling an agent's chat records for one of Follow-up's tools. */
@@ -33,8 +34,8 @@ test("every Follow-up and Wait tool is classified as routine or a moment", () =>
   const unclassified = ALL_TOOLS.filter(t => !(t in TOOL_PRESENTATION));
   assert.deepEqual(unclassified, [], "classify each new tool in TOOL_PRESENTATION (shared/chat.ts); see AGENTS.md");
   assert.deepEqual(Object.keys(TOOL_PRESENTATION).filter(t => !ALL_TOOLS.includes(t)), [], "no stale classifications");
+  assert.deepEqual([...MOMENTS].sort(), [...MOMENT_TOOLS].sort(), "the app's own list is the table's moments");
   assert.deepEqual([...MOMENT_TOOLS].sort(), ["ask_question", "declare_done", "note_question", "show_card"]);
-  assert.deepEqual([...MOMENT_TOOLS].sort(), Object.keys(TOOL_PRESENTATION).filter(t => TOOL_PRESENTATION[t] === "moment").sort(), "the list the client reads is the table's");
 });
 
 test("routine bookkeeping stays a tool call in every spelling, so Paseo keeps it in its group", () => {

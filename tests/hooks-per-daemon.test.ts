@@ -17,7 +17,7 @@ import { hookEnv } from "./support/hook-env";
  */
 
 type Settings = { hooks?: Record<string, { hooks?: { command?: string }[] }[]> };
-const scriptsIn = (s: Settings) => [...new Set(Object.values(s.hooks ?? {}).flatMap(gs => gs.flatMap(g => (g.hooks ?? []).map(h => h.command ?? ""))).filter(c => c.includes("agent-hook.mjs")))];
+const scriptsIn = (s: Settings) => [...new Set(Object.values(s.hooks ?? {}).flatMap(gs => gs.flatMap(g => (g.hooks ?? []).map(h => h.command ?? ""))).filter(c => c.includes("agent-hook.mjs") && !c.includes("pr-guard.sh")))];
 
 test("two daemons' workers keep each other's hook entries in one settings file (B3)", () => {
   const home = "/home/user";

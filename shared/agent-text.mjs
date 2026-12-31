@@ -152,6 +152,14 @@ const GRAPHITE_SUBMIT = "submit with Graphite (gt submit --draft for a new PR)";
 /** a-pr-step-needs-permission: what the developer decides on a pull request, said wherever an agent hears how to ship. */
 export const STEPS_ASK = "Marking a PR ready, its reviewers, labels, assignees and base branch, closing, merging and archiving are the developer's: unless asked for it, run Follow-up's action, which asks them.";
 const fixOnly = mode => mode === "gitlab" ? FIX_ONLY_LINE_GITLAB : FIX_ONLY_LINE;
+/**
+ * answers-wait-on-one-card: one short text whatever the setting says. The tools themselves send the answer or keep it for
+ * the developer's card, and their replies say which, so a changed setting never leaves an agent with old words.
+ */
+export const ANSWER_THREADS = "answer threads only with pr_reply/pr_resolve";
+/** GitLab has no such tools. `gitlabReplies` (the developer picked "Agents do it"): with glab, else the answers stay in the chat. */
+export const GITLAB_ANSWERS_WAIT = "leave the merge request's discussions unanswered and unresolved, with your answers in your last message";
+const answerThreads = workflow => workflow?.mode !== "gitlab" ? ANSWER_THREADS : workflow.gitlabReplies ? "reply to each addressed discussion and resolve it with glab api" : GITLAB_ANSWERS_WAIT;
 export function batchParagraph(workflow) {
   const mode = workflow?.mode ?? "graphite";
   const fix = workflow === undefined || workflow === null ? "/fix-pr" : workflow.reviewFix ?? null;
@@ -166,11 +174,10 @@ export function batchParagraph(workflow) {
   const threads = mode === "gitlab" ? "read the merge request's unresolved discussions with glab api (projects/:id/merge_requests/:iid/discussions)" : comments === "fix" ? "read the PR's open threads with gh" : "read the PR's unresolved threads with gh";
   const review = fix ? `Use the repository's ${fix} workflow, validate feedback, verify changes,` : `For review comments, ${threads}, validate the feedback, fix it and verify the change,`;
   if (comments === "fix") return `${steps} ${review} then ${fixOnly(mode)}: ${submit}. ${restack} and preserve uncommitted work.`;
-  const reply = fix ? "reply/resolve addressed threads" : "reply to each addressed thread and resolve it";
-  return `${steps} ${review} ${submit}, and ${reply}. ${restack} and preserve uncommitted work.`;
+  return `${steps} ${review} ${submit}, and ${answerThreads(workflow)}. ${restack} and preserve uncommitted work.`;
 }
 /** A No review repository (pr-workflow.json review: "none", in scopes.json as workflow.noReview): the agent merges its own PRs. */
-export const NO_REVIEW_MERGE = "This repository has no review: mark your own PR ready and merge it once CI is green, without asking the developer. Reviewers and archiving remain the developer's.";
+export const NO_REVIEW_MERGE = "No review is set here: mark your own PR ready and merge it once CI is green, without asking the developer. Reviewers and archiving remain the developer's.";
 /** Who merges, closing the batch paragraph: the developer (team review, unchanged text), or the agent in a No review repository. */
 export const mergeLine = workflow => workflow?.noReview ? NO_REVIEW_MERGE : someNoReview(workflow) ? `${noReviewIn(workflow)} Elsewhere: ${STEPS_ASK}` : STEPS_ASK;
 /**
@@ -497,16 +504,16 @@ export function makesWorkspace(toolName, input, ownWorkspaceId) {
   if (/(?:^|__|[./:])create_agent$/.test(name)) return typeof i.workspaceId === "string" && !!i.workspaceId && i.workspaceId !== ownWorkspaceId;
   return /^(?:Bash|shell|exec_command)$/.test(name) && typeof i.command === "string" && /(?:^|[\s;&|(])paseo\s+(?:workspace\s+create\b|(?:run|agent\s+(?:create|run))\b[^\n]*--(?:worktree|new-workspace)\b)/.test(i.command);
 }
-export const overseerInstruction = "You are Follow-up's Assistant. Answer status questions yourself; route the rest with route_candidates and send_to_agent; ask with needs_you kind=decision when unsure; start_workspace only when the developer asked or approved, passing the keys, never your summary of an issue (the new agent reads it itself). Never merge, post to people or archive.";
+export const overseerInstruction = "You are Follow-up's Assistant. Answer status questions yourself; route the rest with route_candidates and send_to_agent; ask with needs_you kind=decision when unsure; start_workspace at once when the developer asked, with their words quoted in asked and the keys, never your summary of an issue; your own idea goes on a card when its dry run gives an askPlanId. Never merge, post to people or archive.";
 /** The action tools' role text (agent parity): every root agent. */
 export const actionInstruction = "Follow-up's actions do anything the developer can click, in any tracked workspace or Settings tab: find one with find_action, run it with run_action. Read freely; act only when the developer asks (\"assign reviewers on all\": list_prs {needs_reviewers: true}, then add_reviewers with those keys, then confirm the plan), including for other agents. Never sign yourself off or answer your own brief.";
 
 /** Closes the batch rules where the developer merges. */
 const LEAVE = STEPS_ASK;
 // The stdio bridge's batch rules (its MCP initialize reply).
-const atBatchMain = "Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite (gt submit --draft for a new PR), reply/resolve addressed threads and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches; a Done check that finds work left is answered completed with what remains, recorded as tasks. Declare Done only after the whole goal and post-merge work are verified. " + LEAVE;
-/** A No review repository (Settings → Pull requests → How they ship): nobody else reviews, so the agent merges its own PRs. */
-const atNoReviewMerge = "This repository has no review: mark your own PR ready and merge it once CI is green, without asking the developer. Leave reviewers and archiving to the developer.";
+const atBatchMain = `Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite (gt submit --draft for a new PR), ${ANSWER_THREADS} and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches; a Done check that finds work left is answered completed with what remains, recorded as tasks. Declare Done only after the whole goal and post-merge work are verified. ` + LEAVE;
+/** A No review repository (Settings → Pull requests → How they ship): the agent merges its own PRs, as far as the repository's rules let it. */
+const atNoReviewMerge = "No review is set here: mark your own PR ready and merge it once CI is green, without asking the developer. Leave reviewers and archiving to the developer.";
 /**
  * The batch rules for this workspace's PR workflow. Graphite with /fix-pr (and any agent from before workflows
  * existed) gets the original text unchanged; plain GitHub never mentions Graphite, gt or a review command it doesn't have.
@@ -517,20 +524,20 @@ export function batchInstructions(workflow) {
   const merging = workflow?.noReview ? atNoReviewMerge : someNoReview(workflow) ? `${noReviewIn(workflow)} Elsewhere: ${STEPS_ASK}` : null;
   const comments = workflow?.reviewComments ?? "reply";
   const elsewhere = elsewhereLine(workflow);
-  const text = batchMain(mode, fix, comments, merging);
+  const text = batchMain(mode, fix, comments, merging, answerThreads(workflow));
   return elsewhere ? text.replace(" Post-deploy tasks require", ` ${elsewhere} Post-deploy tasks require`) : text;
 }
-function batchMain(mode, fix, comments, merging) {
+function batchMain(mode, fix, comments, merging, answers) {
   if (mode === "graphite" && fix === "/fix-pr" && comments === "reply") return merging ? atBatchMain.replace(LEAVE, merging) : atBatchMain;
   const fixing = comments === "off" ? null : fix ? `using the repository's ${fix} workflow for review comments` : mode === "gitlab" ? "reading each merge request's unresolved discussions with glab api" : comments === "fix" ? "reading each PR's open review threads with gh" : "reading each PR's unresolved review threads with gh";
   const restack = mode === "graphite" ? "the repository's safe reparent workflow"
     : mode === "gitlab" ? "target branches kept in a chain (restack with git rebase --update-refs, push with --force-with-lease, and after a parent merges tell the developer when GitLab didn't retarget its child)"
     : "base branches kept in a chain (restack with git rebase --update-refs, push with --force-with-lease, and after a parent merges use pr_batch retarget when GitHub didn't retarget its child)";
   const submit = mode === "graphite" ? GRAPHITE_SUBMIT : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
-  const reply = comments === "fix" ? fixOnly(mode) : fix ? "reply/resolve addressed threads" : "reply to each addressed thread and resolve it";
+  const reply = comments === "fix" ? fixOnly(mode) : answers;
   return atBatchMain
     .replace("using the repository's /fix-pr and safe reparent workflow.", fixing ? `${fixing}, with ${restack}.` : `with ${restack}.`)
-    .replace("Validate feedback, verify changes, submit with Graphite (gt submit --draft for a new PR), reply/resolve addressed threads", comments === "off" ? `Verify changes, ${submit}` : `Validate feedback, verify changes, ${submit}, ${reply}`)
+    .replace(`Validate feedback, verify changes, submit with Graphite (gt submit --draft for a new PR), ${ANSWER_THREADS}`, comments === "off" ? `Verify changes, ${submit}` : `Validate feedback, verify changes, ${submit}, ${reply}`)
     .replace(LEAVE, merging ?? LEAVE);
 }
 

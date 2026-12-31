@@ -177,7 +177,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "pr_resolve", rpc: "follow.pr-thread", kind: "planned", before: { rpc: "follow.pr-thread-plan", input: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), thread: id, resolved: z.boolean().default(true), ...confirm }), toRpc: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
   // pr_review writes and sends the review on a PR's description (invariants 384, 385), the pane's own path, planned.
-  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) }, pin: out => typeof out?.was === "string" ? out.op === "edit" || out.op === "remove" ? { was: out.was } : { seen: [out.was] } : {},
+  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) }, pin: out => typeof out?.was === "string" ? out.op === "edit" || out.op === "remove" || out.op === "send" ? { was: out.was } : { seen: [out.was] } : {},
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), op: z.enum(REVIEW_OPS), quote: z.string().trim().min(1).max(QUOTE_MAX).optional(),
       image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), path: z.string().min(1).max(1000).optional(), line: z.number().int().min(1).optional(), from: z.number().int().min(1).optional(), side: z.enum(["old", "new"]).optional(), thread: id.optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
       id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), head: z.string().trim().min(1).max(200).optional(), ...confirm })
@@ -450,6 +450,8 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.follow-settings": { tools: ["follow_settings"] },
   "follow.archive-finished": { tools: ["archive_finished"] },
   "follow.archive-review-act": { tools: ["archive_review_act"], note: "The card's Keep, x and Try again. archive only retries what the developer picked; any other id is marked suggested." },
+  "follow.terminal-run": { exempt: "Prepares the tab the developer opens to run an ask's command themselves (a-typed-command-reports-its-end); only a person runs one. An agent opens a terminal with Paseo's create_terminal." },
+  "follow.command-run": { exempt: "Runs an ask's command on its card: a person's own press, never an agent's (run-on-the-card). An agent runs commands itself, or in a terminal with Paseo's create_terminal." },
   "follow.archive-review-pick": { exempt: "The archive review card's Archive: the developer's own pick, never an agent's (invariant review-archives-only-picks). archive_review_act retries a pick or marks a row suggested." },
   "follow.set-follow-settings": { tools: ["set_follow_settings"] },
   "follow.report-destination": { tools: ["set_report_destination"], note: "its dry run shows the current destination as before" },

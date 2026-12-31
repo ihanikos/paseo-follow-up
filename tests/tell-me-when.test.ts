@@ -141,7 +141,7 @@ test("a stacked PR with only the stack's own check left is done with its checks,
   Object.assign(snap(a), checks([], [], true), { observedAt: iso(T0 + 3 * MIN) });
   const [sent, more] = await r.pass(T0 + 3 * MIN);
   assert.equal(more, undefined);
-  assert.match(sent!.text, /^Follow-up: example\/app#41: every other check passed on a1b2c3d\. Graphite \/ mergeability_check waits until the PR below it merges/);
+  assert.match(sent!.text, /^Follow-up: example\/app#41: no check failed on a1b2c3d and all but Graphite \/ mergeability_check have finished; that one waits until the PR below it merges/);
   assert.doesNotMatch(sent!.text, /all checks passed|call tell_me_when again/);
   const now = await r.ask("docs", { about: ["41"] });
   assert.deepEqual([now.waiting, now.done.map(d => d.result)], [[], ["stack-waits"]], "asked again: said in the reply");
@@ -151,6 +151,22 @@ test("a stacked PR with only the stack's own check left is done with its checks,
   Object.assign(snap(a), checks([], ["build"], true), { observedAt: iso(T0 + 4 * MIN) });
   const [failed] = await r.pass(T0 + 4 * MIN);
   assert.match(failed!.text, /1 check failed on a1b2c3d: build\. Details/);
+});
+
+// The same as for wait_for_checks (an older result hides no failure): what one wait saw run again, the next must tell.
+test("a check that ran again after a failure the agent knew is news when it fails again, also to a wait asked later", async t => {
+  const a = pr(41, checks(["build"], ["lint"]));
+  const r = await rig(t, [space("own", "docs", [a])]);
+  assert.deepEqual((await r.ask("docs", { about: ["41"] })).done.map(d => d.result), ["failed"]);
+  assert.deepEqual((await r.ask("docs", { about: ["41"] })).waiting, ["example/app#41"], "it knows");
+  Object.assign(snap(a), checks(["lint", "build"]), { observedAt: iso(T0 + 2 * MIN) });
+  assert.deepEqual(await r.pass(T0 + 2 * MIN), []);
+  await r.ask("docs", { about: ["41"], cancel: true });
+  Object.assign(snap(a), checks(["build"], ["lint"]), { observedAt: iso(T0 + 4 * MIN) });
+  await r.pass(T0 + 4 * MIN);
+  const again = await r.ask("docs", { about: ["41"] });
+  assert.deepEqual([again.waiting, again.done.map(d => d.result)], [[], ["failed"]], "it failed again");
+  assert.match(again.text, /1 check failed on a1b2c3d: lint/);
 });
 
 test("a failure is told at once with what still runs; asked again, only another one or the end of the rest is news", async t => {

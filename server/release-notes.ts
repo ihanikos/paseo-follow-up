@@ -42,6 +42,8 @@ export type VersionsFile = {
   /** When `running` first started after a different version (ms). */
   startedAt?: number | null;
   hostSeen?: string | null;
+  /** The earlier version whose switches were kept at the update (`keepInstallDefaults`): done once. */
+  carried?: string;
 };
 
 export class VersionsStore {
@@ -83,6 +85,8 @@ export class VersionsStore {
       return { ...file, running: version, previous, startedAt: previous ? this.now() : null };
     });
   }
+  /** What an install had on `version` was kept (`keepInstallDefaults`). */
+  carried(version: string): Promise<VersionsFile> { return this.mutate(file => file.carried === version ? null : { ...file, carried: version }); }
   /** Someone closed What's new for `version`. Only moves forward. */
   seen(version: string): Promise<VersionsFile> {
     return this.mutate(file => file.hostSeen && compareVersions(file.hostSeen, version) >= 0 ? null : { ...file, hostSeen: version });

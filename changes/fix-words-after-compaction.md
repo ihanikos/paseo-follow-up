@@ -1,0 +1,1 @@
+- What you allowed still counts after the chat was compacted.

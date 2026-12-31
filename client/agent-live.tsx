@@ -12,8 +12,8 @@ import { refreshQuietly } from "../shared/agent-load";
 import { Button, text, type Theme } from "./kit";
 import { withAlpha, isLight } from "./theme";
 import { ItemReplyForm, ItemReplyLink, useDenyReply } from "./item-reply";
+import { monoFamily } from "./rich-text";
 
-const mono = Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace";
 
 export type Permission = { id: string; name: string; title?: string; description?: string; detail?: Record<string, unknown>; input?: Record<string, unknown>; actions?: { id: string; label: string; behavior: "allow" | "deny"; variant?: string }[] };
 
@@ -56,7 +56,7 @@ export function PermissionBlock({ p, theme, compact, busy, primary, onRespond, n
       <Icon name="ShieldQuestion" size={15} color={c.statusWarning} />
       <Text style={[t.label, { color: c.statusWarning, flex: 1 }]}>{title}</Text>
     </View>
-    {!!command && <CopyBlock text={command} colors={c} style={{ borderRadius: 7, backgroundColor: flat ? c.surface2 : c.surface0 }}><Text selectable style={[t.body, { fontFamily: mono }, Platform.OS === "web" ? { whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-all" } as object : null]}>{command}</Text></CopyBlock>}
+    {!!command && <CopyBlock text={command} colors={c} style={{ borderRadius: 7, backgroundColor: flat ? c.surface2 : c.surface0 }}><Text selectable style={[t.body, { fontFamily: monoFamily }, Platform.OS === "web" ? { whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-all" } as object : null]}>{command}</Text></CopyBlock>}
     {compact ? <>
       {note !== null && <Text style={t.meta}>{note ?? "Allow runs it once. Deny stops it."}</Text>}
       {extra.map(a => <Button key={a.id} theme={theme} compact grow title={a.label} disabled={busy} onPress={() => onRespond({ behavior: a.behavior, selectedActionId: a.id })} />)}

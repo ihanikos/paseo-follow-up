@@ -7,6 +7,7 @@ import { GUARDED_PHRASE } from "./provider-support";
 import { GITHUB_REF_IN_TEXT, GITHUB_REPO } from "./forge";
 import { lazySchema } from "./lazy-schema";
 import { chatJsonMessages } from "./brief-sources";
+import { wordsIn } from "./words";
 
 /**
  * Compass (docs/compass.md): Follow-up takes the developer's priorities from where the developer takes them. A
@@ -617,7 +618,7 @@ export type PlaceIndex = {
 };
 
 const STOP = new Set(["the", "a", "an", "and", "or", "of", "to", "for", "in", "on", "with", "is", "it", "this", "that", "we", "our", "my", "your", "be", "by", "at", "from", "as", "up", "fix", "add"]);
-export const tokens = (s: string | null | undefined): Set<string> => new Set((s ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(t => t.length > 1 && !STOP.has(t)));
+export const tokens = (s: string | null | undefined): Set<string> => new Set(wordsIn(s ?? "").filter(t => t.length > 1 && !STOP.has(t)));
 const overlap = (a: Set<string>, b: Set<string>) => { if (!a.size || !b.size) return 0; let n = 0; for (const t of a) if (b.has(t)) n++; return n / a.size; };
 
 /**

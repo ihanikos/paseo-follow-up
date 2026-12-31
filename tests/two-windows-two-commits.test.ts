@@ -32,7 +32,7 @@ async function page(t: TestContext, head: string, o: { files?: string[]; comment
   await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(Probe, null)), { createNodeMock: () => null } as never); }); await rest(); let up = true; const close = () => { if (up) act(() => r.unmount()); up = false; }; t.after(close);
   const field = () => r.root.findAll(n => n.type === "TextInput")[0];
   return Object.assign(p, { client, added, rest, close, /** The line its open box stands under, and what it says. */ shows: () => [lines.threads.find(x => field() && x.comments[0]!.at === Infinity)?.line, field()?.props.value], type: async (v: string) => { await act(async () => { field()!.props.onChangeText(v); }); await rest(); },
-    add: async () => { const b = r.root.findAll(n => n.type === "Pressable" && n.findAll(x => x.type === "Text" && x.children.includes("Add")).length > 0).at(-1)!; await act(async () => { b.props.onPress({ stopPropagation() {} }); }); await rest(); } });
+    add: async () => { const b = r.root.findAll(n => n.type === "Pressable" && n.findAll(x => x.type === "Text" && x.children.includes("Add to review")).length > 0).at(-1)!; await act(async () => { b.props.onPress({ stopPropagation() {} }); }); await rest(); } });
 }
 /** The app is closed and opened: only what is on disk is left. */
 const reload = () => { for (const k of [...disk.keys()]) hear({ key: k }); };

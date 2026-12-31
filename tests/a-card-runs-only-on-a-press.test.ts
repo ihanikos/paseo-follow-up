@@ -92,7 +92,8 @@ function wired(did: string[], noted: string[] = [], more: { requestReviewers?: u
 }
 
 // An agent's step on a pull request is only ever on the worker's own card, over its own gate: tests/pr-steps-gate.test.ts.
-for (const tool of (Object.keys(ON_A_CARD) as CardTool[]).filter(x => x !== "pr_step")) test(`${tool}: its card does nothing until the press, and the press does it once`, async t => {
+// Prepared answers to review comments too: tests/answers-wait-on-one-card.test.ts.
+for (const tool of (Object.keys(ON_A_CARD) as CardTool[]).filter(x => x !== "pr_step" && x !== "pr_answers")) test(`${tool}: its card does nothing until the press, and the press does it once`, async t => {
   assert.ok(CASES[tool], `${tool} is new on a card: give it a real call in CASES, and what it calls that only reads in READS`);
   const did: string[] = [], noted: string[] = [], real = wired(did, noted), f = await heldFixture(t), d = (f.parts.acts as unknown as { d: object }).d;
   for (const [k, value] of Object.entries({ dry: real.dry, world: real.world })) Object.defineProperty(d, k, { value, configurable: true });

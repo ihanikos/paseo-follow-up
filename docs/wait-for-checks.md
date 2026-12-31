@@ -95,7 +95,7 @@ caller's own workspace (the caller is `context.agent.id`; there is no `agentId` 
      unapproved run), and how many passed;
    - which failed, with their names, what still runs and the PR's checks link, as soon as a read shows it, required or
      not;
-   - every other check passed and only Graphite's own is left, which waits for the PR below (`stack-waits`);
+   - no check failed and only Graphite's own is left, which waits for the PR below (`stack-waits`);
    - merged, closed, or a merge conflict, whichever comes first;
    - a check cancelled with nothing newer, a required one or one that kept a required check from reporting, once nothing runs and the head has been quiet 3 minutes;
    - Follow-up couldn't read the PR's full status for 10 minutes (`unread`, `WATCH_UNREAD_MS`): it says so and stops, never silence;
@@ -172,12 +172,13 @@ and the developer decides when those go out.
 - **Only the newest run of each check decides it** (`superseded-runs-never-decide`, invariant 497). The rollup lists
   every run on the head: a PR opened with a label gets one from `opened` (no label yet) and one from `labeled`, and a
   re-run or another push event adds more, all under the same check names. `parsePr` keeps one entry per check, the
-  newest (`latestChecks`, `shared/latest-checks.ts`: GitHub's `databaseId`, then `startedAt`, a queued run beating a
-  finished one), so the older run's failure, or its cancellation by the newer run, never ends a wait while the newer
+  newest (`latestChecks`, `shared/latest-checks.ts`: the workflow run's id between two runs, since job ids don't follow
+  the runs; within one run the job's `databaseId`, then `startedAt`, a queued one beating a finished one). A newer run
+  that skipped the job or was cancelled replaces only what was created before it. So the older run's failure, or its cancellation by the newer run, never ends a wait while the newer
   one is queued. A check is its name and the workflow it belongs to (outside Actions, its app): two workflows' jobs of
   one name are two checks, and the wait ends as passed only when both passed. The Pull requests page, Rerun failed
-  checks and GitLab's jobs read through the same helper. Guarded by `tests/superseded-runs.test.ts` and
-  `tests/checks-by-workflow.test.ts`.
+  checks and GitLab's jobs read through the same helper. Guarded by `tests/superseded-runs.test.ts`,
+  `tests/an-older-run-hides-nothing.test.ts` and `tests/checks-by-workflow.test.ts`.
 - **A cancelled check is never a failed one** (`a-cancelled-check-never-failed`, invariant 855). Each check's newest
   run is judged by one rule (`checkVerdict`, `shared/latest-checks.ts`). A newer run that cancels an older one leaves
   the older run's jobs cancelled, including a job only the older event runs, and before the newer run lists its own
@@ -204,7 +205,8 @@ and the developer decides when those go out.
   a pass is `stack-waits`; "all checks passed" stays news for after the merge below. A failure ends the wait at once and
   names up to 5 checks that still run. It is kept like a green result (`told`), so a new wait on that head only speaks
   again for another failure, a rerun that failed or the end of the rest, and a repair that was already out doesn't
-  silence that (`repairTellsMore`). A wait keeps the kinds an older version doesn't
+  silence that (`repairTellsMore`). A queued failure is dropped as heard only when the agent was told of every check it
+  names, and that the rest finished if it says so. A wait keeps the kinds an older version doesn't
   know in its own `told`, since one unknown `heard` would make that version drop every wait. Guarded by
   `tests/waits-on-stacked-prs.test.ts`.
 - **The tool call owns its own verdict.** While the call answers, its watches are `answering` and passes skip them, so a

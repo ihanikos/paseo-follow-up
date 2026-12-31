@@ -10,4 +10,6 @@
    sections are cards after the built-in ones, drawn even when empty. A filter GitHub refuses comes back as an error on
    its own alias and stays that card's (`customErrors`): the card says "GitHub couldn't search this filter" with
    GitHub's words and Edit filter, never an empty card, never the page's error, and `pr_inbox` gives agents the same.
-   A filter not searched yet reads "Searching GitHub for …". Guarded by `tests/pr-sections.test.ts`.
+   A filter not searched yet reads "Searching GitHub for …". A hidden section isn't counted in the sidebar either
+   (`reviewCount`), and an edit has the sidebar read again, so one shown again counts at once. Guarded by
+   `tests/pr-sections.test.ts` and `tests/hidden-section-not-counted.test.ts`.

@@ -209,7 +209,7 @@ test("buttons: the same key sends once, also when the worker died right after th
   const one = await slackLine(t);
   const first = await one.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp()]);
   await one.d.questionsChanged([{ id: "ws-export", questions: [{ ...EXPORT, answer: { choice: "A" } }] }]);
-  assert.deepEqual(await one.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp({ ...EXPORT, answer: { choice: "A" } })]), { id: first!.id, messages: [`${asked("CSV (A) or JSON (B)?")}\n\nAnswered in Paseo: *A. CSV*.`], duplicate: true }, "answered since: still a repeat, not an error");
+  assert.deepEqual(await one.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp({ ...EXPORT, answer: { choice: "A" } })]), { id: first!.id, sent: true, messages: [], duplicate: true }, "answered since: still a repeat, not an error");
   assert.equal(one.sent.length, 1);
   const two = await slackLine(t);
   await two.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp()]);
@@ -238,7 +238,10 @@ test("buttons: the card's pictures go before the question, its text stays behind
   await ok.d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp(q)]);
   assert.deepEqual(ok.sent.map(s => [s.text, s.pictures, s.buttons.length]), [[asked("CSV (A) or JSON (B)?", EXPORT, HTML), 1, 2]]);
   const bad = await telegramLine(t, { pictures: album, send: (_key: string, pictures: number) => { if (pictures) throw new Error("502"); } });
-  await bad.d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp(q)]);
+  const alone = await bad.d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp(q)]);
+  assert.doesNotMatch(alone!.messages[0]!, /picture/, "the sender isn't told of a picture that didn't go");
+  const unread = await telegramLine(t, { pictures: [...album, { missing: "gone.png can't be read", name: "gone.png" }] }), dry = await unread.d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp(q)], { dry: true });
+  assert.ok(dry!.messages[0]!.startsWith("(1 picture just before it)\n\n(1 picture couldn't be sent: gone.png can't be read)\n\n"), dry!.messages[0]);
   assert.deepEqual(bad.sent.map(s => s.text), [asked("CSV (A) or JSON (B)?", EXPORT, HTML)]);
   const slack = await slackLine(t);
   await slack.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp({ ...EXPORT, links: [{ card: "c1" }] })]);
@@ -294,7 +297,8 @@ test("a send that fails says so and leaves nothing behind: tried again, the deci
 
 test("a message whose record couldn't be saved is sent again under its key, not taken for one that's there", async t => {
   const { d, sent, directory } = await telegramLine(t);
-  await mkdir(join(directory, DECISIONS_FILE)); // a folder in its place: the save fails
+  await d.claims(CHAT, null, "hi"); // read before: only the save fails
+  await mkdir(join(directory, DECISIONS_FILE)); // a folder in its place
   const put = () => d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [{ workspaceId: "ws-export", questionId: "Q1", question: EXPORT }]);
   await assert.rejects(put());
   await rmdir(join(directory, DECISIONS_FILE));
@@ -306,6 +310,7 @@ test("a message whose record couldn't be saved is sent again under its key, not 
 
 test("a press between a save that failed and the next try is still recorded, and the next save keeps the message", async t => {
   const { d, make, sent, answers, directory } = await telegramLine(t);
+  await d.claims(CHAT, null, "hi");
   await mkdir(join(directory, DECISIONS_FILE));
   await assert.rejects(d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp()]));
   await rmdir(join(directory, DECISIONS_FILE));

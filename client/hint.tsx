@@ -35,9 +35,9 @@ export function useHint(onOpenChange?: (open: boolean) => void) {
 export type HintState = ReturnType<typeof useHint>;
 
 /** The ? itself: muted, 13 px, a 44 px target on touch. Its accessible name says what it is; the hint is its description. */
-export function HintIcon({ hint, text, theme, compact, label = "About this section", beside = false }: { hint: HintState; text: string; theme: Theme; compact: boolean;
+export function HintIcon({ hint, text, theme, compact, label = "About this section", beside = false, icon = "CircleHelp" }: { hint: HintState; text: string; theme: Theme; compact: boolean;
   /** Its accessible name where several ? share a screen ("About Your questions"), so a screen reader tells them apart. */ label?: string;
-  /** Beside an IconButton (an agent card's ⋯): the same 28 px box on desktop, no pull into the title's gap. */ beside?: boolean }) {
+  /** Beside an IconButton (an agent card's ⋯): the same 28 px box on desktop, no pull into the title's gap. */ beside?: boolean; /** Settings: Paseo's own mark for a tip. */ icon?: string }) {
   const c = theme.colors;
   const size = compact ? 44 : beside ? 28 : 20;
   return <View ref={hint.node} style={{ flexShrink: 0, marginHorizontal: beside ? 0 : compact ? -12 : -2 }}>
@@ -45,7 +45,7 @@ export function HintIcon({ hint, text, theme, compact, label = "About this secti
       onHoverIn={() => hint.hover(true)} onHoverOut={() => hint.hover(false)} onFocus={() => hint.hover(true)} onBlur={() => hint.hover(false)}
       onPress={hint.toggle} hitSlop={compact ? 0 : 6}
       style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
-      <Icon name="CircleHelp" size={13} color={hint.open ? c.foreground : c.foregroundMuted} />
+      <Icon name={icon} size={13} color={hint.open ? c.foreground : c.foregroundMuted} />
     </Pressable>
   </View>;
 }

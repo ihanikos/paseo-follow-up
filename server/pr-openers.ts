@@ -1,8 +1,9 @@
-import { readFile, rename, rm } from "node:fs/promises";
+import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { State, Workspace } from "../shared/model";
 import { mergedKey } from "../shared/forge";
 import { finishedPr } from "../shared/finished";
+import { textIfThere } from "./kept-file";
 import { openedKeys, openedPrs } from "./submissions";
 import { WriteBehind } from "./write-behind";
 
@@ -48,14 +49,20 @@ export class PrOpeners {
   }
   /** A turn, or a history, of this agent. */
   read(agentId: string, items: readonly unknown[]): Promise<void> { return this.note(agentId, openedPrs(items)); }
-  /** What the hook saw since the last look. Moved aside first, so a line appended meanwhile lands in a fresh file. */
+  /**
+   * What the hook saw since the last look. Moved aside first, so a line appended meanwhile lands in a fresh file. A list
+   * that couldn't be read then stays there for the next look (a-failed-read-is-not-nothing), and goes once it is noted.
+   */
   async take(): Promise<void> {
     // While the record can't be read, what the hook said stays where it is.
     await this.load();
-    const path = join(this.directory, "hook-state", OPENED_FILE), taken = `${path}.${process.pid}.reading`;
-    if (!await rename(path, taken).then(() => true, () => false)) return;
-    const text = await readFile(taken, "utf8").catch(() => "");
-    await rm(taken, { force: true }).catch(() => undefined);
+    const path = join(this.directory, "hook-state", OPENED_FILE), aside = `${path}.reading`;
+    await this.takeIn(aside);
+    if (await rename(path, aside).then(() => true, () => false)) await this.takeIn(aside);
+  }
+  private async takeIn(aside: string): Promise<void> {
+    const text = await textIfThere(aside);
+    if (text === null) return;
     for (const line of text.split("\n")) {
       if (!line) continue;
       try {
@@ -63,6 +70,7 @@ export class PrOpeners {
         if (typeof j.a === "string" && j.a && Array.isArray(j.l)) await this.note(j.a, openedKeys(j.l.filter((l): l is string => typeof l === "string")));
       } catch { /* a torn line */ }
     }
+    await rm(aside, { force: true });
   }
   /** Puts the opener on each followed open PR that lacks it. True when one was. */
   async stamp(state: Pick<State, "workspaces">, mutate: (id: string, work: (w: Workspace) => void) => Promise<unknown>): Promise<boolean> {

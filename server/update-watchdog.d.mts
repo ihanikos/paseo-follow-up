@@ -2,7 +2,7 @@ export type DaemonAuthInput = { home?: string | null };
 export declare const PROBATION_MS: number;
 export declare const LOAD_TIMEOUT_MS: number;
 export declare const WATCH_EVERY_MS: number;
-export type ProbationInput = { now: number; appliedAt: number; watchedFrom?: number; to: string; plugin: { status: "running" | "disabled" | "failed" | "missing"; version: string | null; error: string | null }; heartbeat: { version: string; at: number; error: string | null } | null; probationMs?: number; loadTimeoutMs?: number };
+export type ProbationInput = { now: number; appliedAt: number; watchedFrom?: number; backAt?: number | null; awayAt?: number | null; to: string; plugin: { status: "running" | "disabled" | "failed" | "missing"; version: string | null; error: string | null }; heartbeat: { version: string; at: number; error: string | null } | null; probationMs?: number; loadTimeoutMs?: number };
 export type ProbationVerdict = { verdict: "wait" } | { verdict: "ok" } | { verdict: "rollback"; reason: string };
 export declare function probation(input: ProbationInput): ProbationVerdict;
 /** `registry` present (even null): a copy that belongs to Paseo's plugin list; `route` says how it updates (absent: it moves to npm). `packageName`, `settingsRoot` and `npmRegistry` are then required. */
@@ -10,7 +10,7 @@ export type UpdateJob = { directory: string; pluginId: string; from: string; to:
 export declare const RECONNECT_MS: number;
 export declare const SETTINGS_COPY: string, SWITCH_PENDING: string, CATALOG_HOME: string;
 export declare function run(job: UpdateJob, io?: { connect?: () => Promise<unknown>; now?: () => number; sleep?: (ms: number) => Promise<void>; integrityOf?: (row: unknown) => Promise<string | null>; npmIntegrity?: (version: string) => Promise<string | null>; saveSettings?: () => Promise<void>; restoreSettings?: () => Promise<void> }): Promise<"failed" | "updated" | "rolled-back">;
-export type MoveJob = { kind: "move"; directory: string; oldId: string; newId: string; packageName: string; version: string; registry?: { url: string; id: string } | null; settingsRoot: string; clientEntry: string; daemon: Record<string, unknown>; auth?: DaemonAuthInput; timing?: { probationMs?: number; loadTimeoutMs?: number; watchEveryMs?: number } };
+export type MoveJob = { kind: "move"; directory: string; oldId: string; newId: string; packageName: string; version: string; registry?: { url: string; id: string } | null; settingsRoot: string; clientEntry: string; daemon: Record<string, unknown>; auth?: DaemonAuthInput; timing?: { probationMs?: number; loadTimeoutMs?: number; watchEveryMs?: number; reconnectMs?: number } };
 export type MoveOutcome = "moved" | "move-failed" | "move-rolled-back" | "move-rollback-failed";
 export declare function registrySources(registry: { url: string; id: string }): string[];
 export declare function runMove(job: MoveJob, io?: { connect?: () => Promise<unknown>; now?: () => number; sleep?: (ms: number) => Promise<void>; copySettings?: () => Promise<void> }): Promise<MoveOutcome>;

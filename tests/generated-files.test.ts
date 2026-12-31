@@ -58,8 +58,8 @@ test("npm pack builds every generated file before it packs, so a stale one can't
   const { scripts } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
   assert.match(scripts.prepare, /^node scripts\/build\.mjs\b/);
   // prepack runs before prepare on npm pack: it must build first, or the client bundle would take a stale fingerprint.
-  assert.match(scripts.prepack, /^node scripts\/build\.mjs && node scripts\/build-client\.mjs && node scripts\/shrinkwrap\.mjs$/);
+  assert.match(scripts.prepack, /^node scripts\/build\.mjs && node scripts\/build-client\.mjs && node scripts\/build-server\.mjs && node scripts\/shrinkwrap\.mjs$/);
   // runtime-deps-ship-a-pinned-tree: the runtime lockfile is written for the pack and removed after it.
-  assert.match(scripts.postpack, /^node scripts\/build-client\.mjs --clean && node scripts\/shrinkwrap\.mjs --clean$/);
+  assert.match(scripts.postpack, /^node scripts\/build-client\.mjs --clean && node scripts\/build-server\.mjs --clean && node scripts\/shrinkwrap\.mjs --clean$/);
   assert.match(scripts.pretypecheck, /^node scripts\/build\.mjs\b/);
 });

@@ -127,3 +127,16 @@ test("the view's Needs you doesn't repeat the header's stopped line; a big quest
   assert.ok(!b.text().includes("stopped until you answer"));
   b.unmount();
 });
+
+test("a-running-command-needs-nobody: Run changes nothing about which chat card draws an ask", async () => {
+  const q = (id: string, askedBy: string, runs: boolean) => ask({ id, askedBy, title: `Start ${id}`, need: "action", command: `npm run ${id.toLowerCase()}`, links: [], options: [{ letter: "A", label: "Done", consequence: "Tells the agent." }], recommend: undefined, ...(runs ? { running: { terminal: `t-${id}`, at } } : {}) });
+  const brief = briefSchema.parse({ id: "brief:x", source: "agent", kind: "action", ask: "x", at, workspaceId: w.id, questionIds: [] });
+  const drawn = async (runs: boolean, agentId: string | null, keys: string[] | null) => {
+    const both = { ...w, questions: [q("Q3", "main-agent", runs), q("Q4", "helper-agent", runs)] };
+    const v = await mount(createElement(NeedsYouBlock, { workspace: both, theme, compact: false, now: clock, actions: {}, agentId, ...(keys ? { card: { brief, keys, past: null, settling: false } } : {}) }));
+    try { return ["Q3", "Q4"].filter(id => v.text().includes(`Start ${id}`)); } finally { v.unmount(); }
+  };
+  for (const [name, agentId, keys, want] of [["the panel", null, null, ["Q3", "Q4"]], ["the main agent's newest card", "main-agent", null, ["Q3", "Q4"]], ["its older card", "main-agent", ["question:Q3"], ["Q3"]],
+    ["a card of another ask", "main-agent", ["question:Q9"], []], ["another agent's chat", "helper-agent", null, []]] as [string, string | null, string[] | null, string[]][])
+    for (const runs of [false, true]) assert.deepEqual(await drawn(runs, agentId, keys), want, `${name}, ${runs ? "running" : "before Run"}`);
+});

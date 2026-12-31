@@ -277,7 +277,7 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
         style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), flexDirection: "row", alignItems: "center", gap: 5, ...(tall ? { minHeight: height, width: "100%" as const, paddingVertical: 5 } : { height }), flexShrink: 0, ...(max && !whole ? { maxWidth: max } : {}), // a-whole-label-is-never-capped
           paddingLeft: chip.kind === "pick" ? 3 : quiet ? 4 : touch ? 12 : 9, paddingRight: quiet ? 4 : touch ? 12 : 9, ...(reads ? { marginLeft: touch ? 2 : 4 } : {}), borderRadius: height / 2,
           // A link out is navigation, not an answer: no pill, like the Needs-you card's quiet external-link icon.
-          borderWidth: quiet ? 0 : 1, borderColor: withAlpha(c.foreground, chip.kind === "pick" && chip.recommended ? 0.5 : 0.28),
+          borderWidth: quiet ? 0 : 1, borderColor: withAlpha(c.foreground, chip.kind !== "pick" ? 0.28 : chip.recommended ? 0.5 : chip.light ? 0.14 : 0.28),
           // Read gets no fill on hover or press: a filled capsule would make it a third option. Its words darken instead.
           backgroundColor: reads ? "transparent" : state.pressed ? c.surface2 : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
         {chip.kind === "pick" ? <>
@@ -287,7 +287,7 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
               a cut label must never squeeze the disc (a Text shrinks where a View didn't). */}
           <Text style={{ flexShrink: 0, width: disc, height: disc, lineHeight: discLine, borderRadius: disc / 2, overflow: "hidden", textAlign: "center",
             backgroundColor: chip.recommended ? withAlpha(c.foreground, 0.14) : c.surface2, color: c.foreground, fontSize: size - 1, fontWeight: "600" }}>{chip.letter}</Text>
-          <OptionLabel plain markdown={c} textRef={(n: unknown) => { own!.text.current = n; }} numberOfLines={!tall ? 1 : whole ? undefined /* a third line shows, never a cut one */ : 2} style={{ ...(tall ? { flex: 1 } : { flexShrink: 1 }), minWidth: 0, color: c.foreground, fontSize: size }}>{chip.label}</OptionLabel>
+          <OptionLabel plain markdown={c} textRef={(n: unknown) => { own!.text.current = n; }} numberOfLines={!tall ? 1 : whole ? undefined /* a third line shows, never a cut one */ : 2} style={{ ...(tall ? { flex: 1 } : { flexShrink: 1 }), minWidth: 0, color: chip.light ? c.foregroundMuted : c.foreground, fontSize: size }}>{chip.label}</OptionLabel>
           {/* The card's own mark (a thumb, as in "Recommended"): one vocabulary on both, never a colour. */}
           {/* flexShrink 0: a cut label must not squeeze the thumb. */}
           {chip.recommended && <View style={{ flexShrink: 0 }}><Icon name="ThumbsUp" size={size - 1} color={c.foregroundMuted} /></View>}

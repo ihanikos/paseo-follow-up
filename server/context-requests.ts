@@ -8,6 +8,7 @@ import { answerInChat, answerInTurn, type TurnAnswer } from "./turn-answer";
 import { compactionFailed } from "../shared/full-conversation";
 import { CONTEXT_ANSWER_MAX, CONTEXT_KEEP_MS, CONTEXT_MAX, CONTEXT_VERSION, contextFileSchema, plainAnswer, pruneContext, sameCard, type ContextFile, type ContextRequest, type ContextTarget, type ContextVia, type SentNote } from "../shared/catch-up";
 import { capturedChatAnswer, plainQuestion, questionAt, developerWrote, migrateContext, newQuestionId } from "../shared/your-questions";
+import { wordsIn } from "../shared/words";
 
 export const CONTEXT_FILE = "context.json";
 export const ASKED_ARCHIVED = "The agent was archived before it answered.", ASKED_DELETED = "The agent was deleted before it answered.";
@@ -73,8 +74,7 @@ const CUT_KEPT = 50;
 const SAME_WORDS_MIN = 4;
 /** The same question in other punctuation or case, or, from SAME_WORDS_MIN words on, one said with more around it. */
 function sameWords(a: string, b: string): boolean {
-  const words = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const x = words(a), y = words(b), [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  const x = wordsIn(a), y = wordsIn(b), [short, long] = x.length <= y.length ? [x, y] : [y, x];
   if (!short.length) return false;
   const inside = ` ${long.join(" ")} `.includes(` ${short.join(" ")} `);
   return inside && (short.length === long.length || short.length >= SAME_WORDS_MIN);

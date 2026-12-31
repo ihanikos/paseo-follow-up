@@ -47,7 +47,8 @@ test("beta 11 reads every file that repairs, waiting tasks and tell_me_when writ
   const wait = (events: TellEvent[], prKey: string, workspaceId: string) => watches.tell({ agentId: "docs", events, note: "merge it", ms: 60 * MIN, prs: [{ prKey, workspaceId, url: "" }] });
   await watches.answerTell((await wait([...TELL_EVENTS], "example/app#2", "kiln")).id); await wait(["live"], "example/lib#7", "");
   // A failure it heard, and what waits on the rest: a wait for checks and tell_me_when's own.
-  await watches.replied("lead", "kiln", [{ pr: "example/app#3", result: "failed", text: "1 check failed" }], []);
+  const s3 = (await store.snapshot()).workspaces.find(w => w.id === "kiln")!.prs.find(p => p.key === "example/app#3")!.snapshot!;
+  await watches.replied("lead", "kiln", [{ pr: "example/app#3", result: "failed", text: "1 check failed", verdict: { kind: "failed", prKey: "example/app#3", head: s3.head, failed: s3.failedChecks, text: "1 check failed" } }], []);
   await watches.answered((await watches.add({ agentId: "lead", workspaceId: "kiln", prKey: "example/app#3", url: "", ms: 60 * MIN })).id, false);
   await watches.answerTell((await watches.tell({ agentId: "lead", events: ["checks"], note: null, ms: 60 * MIN, prs: [{ prKey: "example/app#3", workspaceId: "kiln", url: "" }] })).id);
   await store.mutateWorkspace("kiln", w => { w.prs[1]!.snapshot = snapshot({ state: "CLOSED", closedAt: iso(clock + 10 * MIN), observedAt: iso(clock + 11 * MIN) }); });

@@ -2,7 +2,8 @@
    A card, whatever its kind (question, Action, Review, decision), settles only three ways: the developer's Done (or a
    pick on the card); the card's Reply with words (`brief-action` `reply`, sent tied to the card as `briefReply`;
    it reads "You replied"); or the agent recording that the developer's chat message answered it (`record_answer` with
-   the question's id, or id `"card"`, `Inbox.recordReply`). Nothing else: a chat message, even a bare option letter,
+   the question's id, or id `"card"`, `Inbox.recordReply`). Its agent can take it back (`withdraw_question`, id `"card"`, or the question's id when the card is about a stored question), which reads
+   "The agent took this back" and never answered. Nothing else: a chat message, even a bare option letter,
    leaves it open (`briefStep` `message`). Every card that asks and has no stored question shows a quiet Reply on every
    surface; a card about a stored question takes words as that question's answer, so the two never disagree. The chat,
    Home, the panel and the phone read cards through `shownBrief`, which shows a card stored as "You replied" open while

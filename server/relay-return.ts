@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere } from "./kept-file";
 
 /**
  * a-request-ends-where-it-started: where on a line a question was asked, for the decisions an agent opens while it
@@ -90,11 +90,18 @@ export class RelayReturn<C extends number | string = number> {
     if (this.stopped) return;
     // Not connected now: whose it is stays known, and the bot follows (`sweep`).
     const route = await this.o.route(chat ?? undefined).catch(() => null);
-    const s = await this.read(), b = s.bound.find(x => x.id === id);
-    if (b) Object.assign(b, { chatId: chat, bot: route?.bot ?? b.bot, replyTo: chat === null ? null : route?.replyTo ?? null });
-    else s.bound.push({ id, chatId: chat, bot: route?.bot ?? null, replyTo: chat === null ? null : route?.replyTo ?? null, at: this.now(), answered: null, status: null });
+    const put = (s: State<C>) => {
+      const b = s.bound.find(x => x.id === id);
+      if (b) Object.assign(b, { chatId: chat, bot: route?.bot ?? b.bot, replyTo: chat === null ? null : route?.replyTo ?? null });
+      else s.bound.push({ id, chatId: chat, bot: route?.bot ?? null, replyTo: chat === null ? null : route?.replyTo ?? null, at: this.now(), answered: null, status: null });
+    };
+    let s: State<C>;
+    try { s = await this.read(); } catch (error) { this.unsaved.push(put); throw error; }
+    put(s);
     await this.save(s);
   }
+  /** What `bind` was told while the file couldn't be read: the next read that works takes it in before anyone sees it. */
+  private unsaved: ((s: State<C>) => void)[] = [];
   /** The chat a request was asked in; null when several could have asked it, undefined when nothing was kept. */
   async chatOf(id: string): Promise<C | null | undefined> {
     await this.running?.catch(() => undefined);
@@ -144,7 +151,13 @@ export class RelayReturn<C extends number | string = number> {
   }
 
   private read(): Promise<State<C>> {
-    return this.state ??= readFile(join(this.o.directory, RELAY_FILE), "utf8").then(text => JSON.parse(text) as State<C>).then(s => s?.version === 1 && Array.isArray(s.bound) ? s : null, () => null).then(s => s ?? { version: 1, bound: [] });
+    return this.state ??= jsonIfThere<State<C>>(join(this.o.directory, RELAY_FILE)).then(kept => {
+      const s: State<C> = kept?.version === 1 && Array.isArray(kept.bound) ? kept : { version: 1, bound: [] };
+      const late = this.unsaved.splice(0);
+      for (const put of late) put(s);
+      if (late.length && !this.stopped) void this.save(s).catch(() => undefined); // the next change saves it again
+      return s;
+    }, error => { this.state = null; throw error; });
   }
   private saving: Promise<void> = Promise.resolve();
   /** One write at a time, each with everything known by then. */

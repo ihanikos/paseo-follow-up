@@ -8,4 +8,7 @@
    reaches Needs you and says so (`ARCHIVED_NEEDS_YOU_NOTE`). 2026-11-25: a Done workspace was archived; the developer
    unarchived its agent and gave it new scope in chat, and its two `needs_you` kind=decision calls showed nowhere and
    answered ok, because `w.archived` and the row's `goneAt` were cleared only by `enroll_workspace` and an unarchive
-   event nothing sent. Guarded by `tests/archived-asks.test.ts`, `reopenViolations` and `INVARIANTS`.
+   event nothing sent. 2026-12-30: a followed workspace another plugin made with `background: true` was archived on
+   every tick and its agent's open questions closed, because Paseo's plain list leaves such a workspace out;
+   `withFollowed` (`server/directory.ts`) now asks for it and its agents by id, and nothing lists them. A plain list proves nothing about such an agent: not loaded, not fresh, not gone. Guarded by `tests/archived-asks.test.ts`,
+   `tests/followed-background-workspace.test.ts`, `reopenViolations` and `INVARIANTS`.
