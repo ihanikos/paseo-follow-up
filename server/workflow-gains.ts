@@ -90,12 +90,14 @@ export function gainsTitle(all: readonly Gain[], other: boolean): string {
 
 /** What an option's label and the text under it can hold (shared/questions.ts), and what else changes gets of that text at least. */
 const LABEL_MAX = 200, DETAIL_MAX = 600, REST_ROOM = 170;
+/** Texts one after the other. What follows a list starts a paragraph of its own, or it would read as the end of the last line. */
+export const textsOf = (parts: readonly (string | null | undefined)[], between = " "): string => parts.filter((p): p is string => !!p).reduce((all, p) => all ? `${all}${/(?:^|\n)- [^\n]*$/.test(all) ? "\n\n" : between}${p}` : p, "");
 /** What the card of a changed workflow says: the title in short, then every step, and what else changes. */
 export function gainsSaid<S extends { label: string; detail?: string }>(said: S, all: readonly Gain[], words: Pick<WorkflowWords, "besides" | "other" | "rest">): S {
-  const text = gainText(all, DETAIL_MAX - REST_ROOM), besides = words.besides && `${words.besides}.`, room = DETAIL_MAX - text.length - 1;
+  const text = gainText(all, DETAIL_MAX - REST_ROOM), besides = words.besides && `${words.besides}.`, room = DETAIL_MAX - text.length - 2;
   // As much of it as there is room for: everything, what changes in words, or by its name.
   const more = [[besides, said.detail], [besides, ...words.rest.map(r => r.text)], [besides, words.rest.length ? `Also changes: ${andList([...new Set(words.rest.map(r => r.name))])}.` : ""], [clipText(besides, room)]].map(l => l.filter(Boolean).join(" "));
-  return { ...said, label: gainsTitle(all, words.other), detail: [text, more.find(l => l.length <= room)].filter(Boolean).join(text.includes("\n") ? "\n" : " ") };
+  return { ...said, label: gainsTitle(all, words.other), detail: textsOf([text, more.find(l => l.length <= room)]) };
 }
 /** The words of a change on any other card: its own while they fit, else those of what it lets agents do more. */
 export function workflowSaid(change: SetPrWorkflowInput, at: Workflows): WorkflowWords | null | string {

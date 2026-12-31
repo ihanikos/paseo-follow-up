@@ -1,3 +1,4 @@
+import { textsOf } from "./workflow-gains";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { clipText } from "../shared/clip-text";
@@ -365,7 +366,7 @@ function stepCard(w: Workspace, act: FrozenAct, caller: string, mode: QuestionMo
     id: nextQuestionId(w.questions), title, question: title,
     options: [{ letter: "A", label: once ? ALLOW_ONCE : DO_IT, consequence: clipText(LOOSENS.includes((act.args as Partial<StepArgs>).tool as AgentTool) ? `${STAYS} ${act.label}.` : `${once ? again : `${act.label}.`} Only this, once.`, 600) }, { letter: "B", label: NOT_NOW, consequence: "Nothing happens, and it isn't asked again by itself." },
       ...(always ? [{ letter: "C", label: ALWAYS, consequence: clipText(`${once ? again : "Does it now."} ${alwaysWords(always)}`, 600), always: alwaysSaid(always) }] : [])],
-    recommend: null, big: null, background: clipText([about ? `"${about}".` : null, act.detail || null, `An agent would like to do this. ${WHY}`].filter(Boolean).join("\n"), 1900), links: keys.flatMap(k => prKeyUrl(k) ? [{ url: prKeyUrl(k)!, label: clipText(`Open ${k}`, 200) }] : []).slice(0, 10),
+    recommend: null, big: null, background: clipText(textsOf([about ? `"${about}".` : null, act.detail, `An agent would like to do this. ${WHY}`], "\n"), 1900), links: keys.flatMap(k => prKeyUrl(k) ? [{ url: prKeyUrl(k)!, label: clipText(`Open ${k}`, 200) }] : []).slice(0, 10),
     prKey: pr?.key ?? null, taskId: null, taskRevision: null, askedBy: caller, askedAt: at, mode, answer: null, closed: null, via: "ask",
     acts: [{ ...act, letter: "A", state: "held" }, ...(always ? [{ ...act, id: randomUUID(), /* A message in Telegram or Slack says this under the button. */ detail: [act.detail, alwaysWords(always)].filter(Boolean).join(" "), args: { ...act.args, always }, letter: "C", state: "held" as const }] : [])],
   };

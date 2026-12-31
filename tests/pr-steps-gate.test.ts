@@ -20,7 +20,7 @@ import { chipActs, rowChips } from "../shared/row-chips";
 import { BATCH_ACTIONS } from "../shared/pr-inbox";
 import { BATCH_STEP, SETTABLE_STEPS, stepAllowed } from "../shared/pr-steps";
 import { closeAsk, isOpen, QUESTION_ASK_TITLE_MAX, underTitle, type Question } from "../shared/questions";
-import { workflowSaid } from "../server/workflow-gains";
+import { textsOf, workflowSaid } from "../server/workflow-gains";
 import { workflowWords } from "../server/workflow-words";
 import { needsYou } from "../shared/attention";
 import { deckCards } from "../shared/catch-up";
@@ -700,6 +700,8 @@ test("one workflow for all their own repositories fits its card in every form: a
       assert.ok(said.label.length < QUESTION_ASK_TITLE_MAX, said.label);
       if (!said.label.startsWith("Let agents")) continue;
       for (const l of ["- Merge", "- Mark ready for review and back to draft", "- Change labels and assignees", "- Reply to and resolve review comments"]) assert.ok(said.detail!.includes(l), `${what}, ${card}: ${l} in ${said.detail}`);
+      const shown = textsOf([said.detail, "An agent would like to do this."], "\n");
+      assert.doesNotMatch(shown, /(?:^|\n)- [^\n]*\n(?!- |\n)/, `${what}, ${card}: what follows the list isn't part of its last line`); assert.doesNotMatch(shown, /(?:^|\n)- [^\n]*An agent/);
       assert.ok(repos.filter(r => said.detail!.includes(r)).length <= 2 || what === "one repository", said.detail);
     }
     if (what === "the rule") { assert.equal(step.label, "Let agents handle and merge pull requests in your own repositories by themselves, and change other settings"); assert.match(step.detail!, /^In your own repositories \(19 now\), agents then do this without asking you:/); }
