@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { coveredBy, type Act, type Known, type Said, type Target } from "../server/their-word";
+import { coveredBy as coversOf, type Act, type Known, type Said, type Target } from "../server/their-word";
+
+/** The signs people type for the apostrophe in "don't": each sentence below counts the same with any of them. */
+const SIGNS = ["\u2019", "\u2018", "\u02bc", "\u00b4", "`"], others = (text: string) => /\p{L}'\p{L}/u.test(text) ? SIGNS.map(s => text.replace(/(?<=\p{L})'(?=\p{L})/gu, s)) : [];
+const coveredBy: typeof coversOf = (said, act, known) => {
+  const found = coversOf(said, act, known);
+  for (const i of SIGNS.keys()) if (said.some(m => others(m.text).length)) assert.deepEqual(coversOf(said.map(m => ({ ...m, text: others(m.text)[i] ?? m.text })), act, known), found, said.map(m => others(m.text)[i] ?? m.text).join(" / "));
+  return found;
+};
 
 // the-assistant-acts-on-their-word: what counts as the developer saying it. Invented data only.
 

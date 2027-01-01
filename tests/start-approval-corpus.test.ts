@@ -1,9 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { workAsked, approvalCovers, startApproval, startAsk } from "../shared/overseer";
+import { workAsked, approvalCovers, startApproval as approvalOf, startAsk as askOf } from "../shared/overseer";
+import { plainApostrophes } from "../shared/apostrophes";
 import { briefAnswer, briefAnswers } from "../shared/brief";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { answerMessage } from "../shared/questions";
+
+/** The signs people type for the apostrophe in "don't": each sentence below counts the same with any of them. */
+const SIGNS = ["\u2019", "\u2018", "\u02bc", "\u00b4", "`"], others = (text: string) => /\p{L}'\p{L}/u.test(text) ? SIGNS.map(s => text.replace(/(?<=\p{L})'(?=\p{L})/gu, s)) : [];
+const startApproval: typeof approvalOf = (message, ...rest) => {
+  const found = approvalOf(message, ...rest);
+  for (const m of others(message ?? "")) assert.deepEqual(approvalOf(m, ...rest), found, m);
+  return found;
+};
+const startAsk: typeof askOf = (turns, ...rest) => {
+  const found = askOf(turns, ...rest);
+  for (const i of SIGNS.keys()) if (turns.some(t => others(t.message).length)) assert.deepEqual(askOf(turns.map(t => ({ ...t, message: others(t.message)[i] ?? t.message })), ...rest), found, turns[0]!.message);
+  return found;
+};
 
 // One corpus of how the developer asks the Overseer for new work, and how they don't
 // (the-overseer-starts-what-the-developer-asked). Each row: the developer's message, what the Overseer said before it
@@ -299,13 +313,23 @@ test("typed on a question: a request with a condition waits, and an instruction 
   for (const m of ["yes, start a new workspace for ACME-12 once the checks pass", "start a new workspace for ACME-12, after the release", "Start a new workspace for ACME-12 tomorrow", "start a new workspace for ACME-12 once the checks pass, and use the small fixture", "start a new workspace for ACME-12 unless Dana objects", "start a new workspace for ACME-12 once I say so", "start a new workspace for ACME-12 only if Dana agrees", "start a new workspace for ACME-12 as long as CI is green", "start a new workspace for ACME-12 whenever you are done here", "start a new workspace for ACME-12 in case the build fails", "start a new workspace for ACME-12 when you have time", "go ahead with ACME-12 in a new workspace once the checks pass", "go ahead with ACME-12 in a new workspace when I'm back", "go ahead with ACME-12 in a new workspace tomorrow", "start a new workspace for ACME-12, first wait for Dana", "start a new workspace for ACME-12 and let it begin once CI is green", "start a new workspace for ACME-12; maybe", "start a new workspace for ACME-12 and not before Monday", "start a new workspace for ACME-12 and not today", "open a new workspace for it once the checks pass", "yes, start a new workspace for it if CI is green", "start a new workspace for ACME-12 on Monday", "start a new workspace for ACME-12 pending the review"]) for (const q of [ONE, NEXT]) assert.equal(starts(q, m), false, m);
   for (const m of ["yes, start a new workspace for ACME-12", "start a new workspace for ACME-12 before the release", "start a new workspace for ACME-12 and send me the link once it's up", "start a new workspace for ACME-12, and once the checks pass merge it", "start a new workspace for ACME-12, then merge it once the checks pass", "go ahead with ACME-12 in a new workspace"]) for (const q of [ONE, NEXT]) assert.equal(starts(q, m), true, `${q} ${m}`);
   for (const other of [false, true]) {
-    for (const m of ["yes, and continue here with the review", "yes, and send it here", "yes, and keep the old workspace", "yes, and use the same branch"]) assert.equal(starts(ONE, m, other), true, m);
-    for (const m of ["yes, continue here", "yes, but do it here", "yes, in this workspace", "no new workspace", "do it here", "yes, and here", "yes, and in this workspace", "yes, and no new workspace"]) assert.equal(starts(ONE, m, other), false, m);
+    for (const m of ["yes, and continue here with the review", "yes, and send it here", "yes, and keep the old workspace", "yes, and use the same branch", "yes, and keep working here on the review", "yes, I'll stay here with the review", "yes, but I don't want the old workspace touched"]) assert.equal(starts(ONE, m, other), true, m);
+    for (const m of ["yes, continue here", "yes, but do it here", "yes, in this workspace", "no new workspace", "do it here", "yes, and here", "yes, and in this workspace", "yes, and no new workspace", "yes, do it here with the small fixture", "yes, do it here using the small fixture", "yes, do it here on the same branch", "yes, here with the small fixture", "yes, and do it in this workspace with the small fixture", "yes, do it here with what's there", "sure, but I don't want a new workspace", "yes, but I don't need a new workspace", "ok, but we don't need a new one", "yes, I don't want to wait"]) { assert.equal(starts(ONE, m, other), false, m); assert.equal(startApproval(m, ONE), null, m); }
   }
   assert.equal(starts(NEXT, "yes"), false, "a bare yes to something else");
   // Without options a yes waits for whatever may be a condition; under Something else and in the chat it is read as before.
   for (const m of ["yes unless Dana objects", "yes, only if Dana agrees", "yes as long as CI is green", "yes on Monday", "do it unless Dana objects", "yes, send me the plan and start it once I say so", "yes, when you can", "yes. If it fails, tell me"]) assert.deepEqual([starts(ONE, m), starts(ONE, m, true), !!startApproval(m, ONE)], [false, true, true], m);
   for (const m of ["yes", "yes please", "yes, start it", "yes, use the small fixture", "yes, before the release", "yes, and send me the link once it's up", "yes, then merge it once the checks pass", "yes, let me know when it's done"]) assert.equal(starts(ONE, m), true, m);
+});
+
+test("the apostrophe of a phone or an editor is one, and quotes around words stay quotes", () => {
+  const ONE = "Should I start a new workspace for ACME-12?";
+  for (const sign of SIGNS) {
+    assert.equal(plainApostrophes(`don${sign}t, #12${sign}s, I${sign}ll`), "don't, #12's, I'll");
+    for (const m of [`yes, and don${sign}t start it yet`, `ok but don${sign}t start yet`]) assert.equal(startApproval(m, ONE), null, m);
+    assert.ok(startApproval(`yes, it${sign}s fine`, ONE));
+  }
+  for (const text of ["\u2018merge it\u2019", "say \u2018yes\u2019 or \u2018no\u2019", "run `build` now", "the users\u2019 list"]) assert.equal(plainApostrophes(text), text);
 });
 
 test("a request put off in the same message takes back an earlier one too", () => {

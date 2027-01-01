@@ -17,6 +17,7 @@ import { lazySchema } from "./lazy-schema";
 import { rowChips, type RowChips } from "./row-chips";
 import { ASSISTANT_KEY } from "./assistant-key";
 import { ownWords } from "./agent-text.mjs";
+import { plainApostrophes } from "./apostrophes";
 import { UNCHECKED_PREFIX, UNPROVEN_PREFIX } from "./message-sender";
 import { nameWords } from "./words";
 
@@ -501,8 +502,10 @@ const PART_STAYS = /* @__PURE__ */ (() => {
   const old = "(?:this|your|the (?:same|current|existing|old))", end = String.raw`(?: (?:instead|please|for now|now|then))*$`;
   return new RegExp([
     String.raw`(?:(?:do|start|run|handle|fix|finish|keep|leave|make) (?:it|this|that|them) |(?:stay|continue|carry on|go on|keep (?:going|working)|work) )?(?:right )?(?:(?:in )?here|in ${old} (?:workspace|worktree|chat))${end}`,
+    // With how it is to be done behind it: "do it here with the small fixture". "Continue here with the review" is about the rest.
+    String.raw`(?:(?:do|start|run|handle|fix|make|build) (?:it|this|that|them) )?(?:right )?(?:(?:in )?here|in ${old} (?:workspace|worktree)) (?:with|using|on|from|as|and|then)\b.*$`,
     String.raw`(?:(?:go with|(?:re)?use|stay (?:in|with)|stick with|keep) ${old} (?:workspace|worktree|chat)|(?:go with|(?:re)?use|in|into|stay (?:in|with)|stick with) (?:the|that|your|my) (?:old|existing|current|same|other) one)${end}`,
-    String.raw`(?:with )?(?:no|not|not in|no need for|without|instead of|rather than|(?:don['\u2019]?t|do not) (?:start|open|create|make|use|need|want))(?: (?:an?|any|the|its own))? (?:(?:${NEW_WORD} )*(?:workspace|worktree)|(?:${NEW_WORD} )+agent)(?: (?:for (?:it|this|that|these|now)|needed|necessary))?${end}`,
+    String.raw`(?:with )?(?:no|not|not in|no need for|without|instead of|rather than|(?:(?:i|we) )?(?:don['\u2019]?t|do not) (?:start|open|create|make|use|need|want))(?: (?:an?|any|the|its own))? (?:(?:${NEW_WORD} )*(?:workspace|worktree)|(?:${NEW_WORD} )+(?:agent|one))(?: (?:for (?:it|this|that|these|now)|needed|necessary))?${end}`,
   ].map(r => `^(?:(?:but|just|please|only|yes|ok|sure|and(?! (?:(?:just|please|then) )*(?:stay|continue|carry|go|keep|leave|work|finish) )) )*${r}`).join("|"));
 })();
 /** "All but ACME-14": the issue named is the one that isn't meant. */
@@ -578,7 +581,7 @@ const TAKES_BACK = /^(?:no\b(?! (?:need to ask|problem|rush|notes))|nope|nah|nev
  */
 export function startAsk(turns: readonly AskTurn[], teams?: Teams): { index: number; approval: StartApproval } | null {
   for (const [index, t] of turns.entries()) {
-    const message = ownWords(t.message.trim());
+    const message = plainApostrophes(ownWords(t.message.trim()));
     const approval = startApproval(message, t.proposal, teams);
     const named = !approval ? false
       : approval.via === "card" ? cardStartsWorkspace(message, teams)
@@ -706,7 +709,7 @@ function cardApproval(text: string, teams?: Teams): StartApproval | null | undef
  * these up", approves the keys it named.
  */
 export function startApproval(message: string | null | undefined, proposal?: string | null, teams?: Teams): StartApproval | null {
-  const m = ownWords((message ?? "").trim()); // never a message they forwarded (invariant 1282)
+  const m = plainApostrophes(ownWords((message ?? "").trim())); // never a message they forwarded (invariant 1282)
   if (!m) return null;
   const card = cardApproval(m, teams);
   if (card !== undefined) return card;
