@@ -216,8 +216,10 @@ export type InboxEvent =
    * The agent is live again (a turn of its own, a needs_you call): Paseo unarchives an agent when it is prompted and
    * sends no event for it, so its activity reopens the row whatever the archive's age. A flag from before a keep that
    * ran out is stale and goes. Invariant 111, an-ask-from-a-live-agent-reaches-the-developer (shared/reopen.ts).
+   * `outlived`: a turn runs whose start opened no row, so a failure or pause from before the archive is over. Only a row
+   * that is still archived at the write: one opened since holds the newer turn's own.
    */
-  | { type: "reopen" }
+  | { type: "reopen"; outlived?: boolean }
   | { type: "set_finish_flags"; value: boolean }
   | { type: "reconcile"; detail: string };
 
@@ -305,8 +307,8 @@ const DONE = ":done";
 const eachNotified = (e: Entry, f: (kinds: Record<string, string>, pr: string) => Record<string, string>): void => { if (e.notified) e.notified = Object.fromEntries(Object.entries(e.notified).map(([pr, kinds]) => [pr, f(kinds, pr)])); };
 const without = (kinds: Record<string, string>, drop: (k: string) => boolean) => Object.fromEntries(Object.entries(kinds).filter(([k]) => !drop(k)));
 /** The developer cleared the row: every fact its flags could have named is done with, until it ends or changes. */
-function markDone(e: Entry): void {
-  const flagged = factKinds(e.needs);
+function markDone(e: Entry, before?: string): void {
+  const flagged = factKinds(before && e.needs ? { ...e.needs, reasons: e.needs.reasons.filter(r => r.at < before) } : e.needs);
   if (flagged.length) eachNotified(e, kinds => ({ ...kinds, ...Object.fromEntries(flagged.filter(k => k in kinds).map(k => [k + DONE, kinds[k]!])) }));
 }
 /** Undo, of one agent or of several at once: what comes back isn't done with. */
@@ -520,7 +522,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       // Invariant 280: an open card that asks keeps its row through the developer's message (cardHoldsRow): a chat
       // message settles nothing, so only its run-state flags go; Done, the card's Reply or record_answer clear it.
       if (e.quota && !(event.since && e.quota.at >= event.since)) e.quota = null; // invariant 494: the agent runs again.
-      if (event.from === "tom") { if (!cardHoldsRow(e.brief)) markDone(e); e.needs = cardHoldsRow(e.brief) ? withoutRunState(e.needs) : event.since ? raisedSince(e.needs, event.since) : null; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
+      if (event.from === "tom") { if (!cardHoldsRow(e.brief)) markDone(e, event.since); e.needs = cardHoldsRow(e.brief) ? withoutRunState(e.needs, event.since) : event.since ? raisedSince(e.needs, event.since) : null; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
       else { e.needs = withoutRunState(e.needs, event.since); if (!e.needs) e.snooze = null; }
       break;
     case "permission": flag("permission", event.detail, `permission:${event.requestId}`); break; // #4
@@ -532,7 +534,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       }
       break;
     case "crash": flag("error", event.detail, "error"); break; // #6
-    case "paused": if (!seen(e, `paused:${event.pauseId}`)) flag("paused", event.detail, "paused"); break; // #7
+    case "paused": if (!e.goneAt && !seen(e, `paused:${event.pauseId}`)) flag("paused", event.detail, "paused"); break; // #7
     case "ci": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("ci", event.detail, "ci", { key: event.dedupeKey }); break; // #8
     case "review": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("review", event.detail, "review", { key: event.dedupeKey }); break; // #9
     case "reviewers": if (!seen(e, event.dedupeKey)) flag("reviewers", event.detail, "reviewers", { prKey: event.prKey, key: event.dedupeKey }); break;
@@ -621,6 +623,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       if (!e.goneAt) break;
       if (Date.parse(now) - Date.parse(e.goneAt) > GONE_MS) { e.needs = null; e.snooze = null; }
       e.goneAt = null;
+      if (event.outlived) { e.quota = null; e.needs = withoutRunState(e.needs); if (!e.needs) e.snooze = null; }
       break;
     case "set_finish_flags": e.enable_finish_flags = event.value; break;
     case "reconcile": // #20

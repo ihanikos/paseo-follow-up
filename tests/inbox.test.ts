@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHook } from "node:async_hooks";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { briefStep, pickBrief } from "../shared/brief";
+import { briefStep, pickBrief, type Brief } from "../shared/brief";
 import { briefViolations } from "../shared/status-invariants";
 import { wakeLabel, compareNeeds, displayReason, newEntry, nextAfter, quietFinish, reduce, replay, rowTitle, sectionRows, StaleSignOff, stateOf, type Entry, type InboxEvent, type InboxRow } from "../shared/inbox";
 import { classify, fileSources, latestPrompt, type Sources } from "../server/inbox-classifier";
@@ -560,6 +560,44 @@ test("D3: what a turn raised in the millisecond it started is its own", () => {
     assert.deepEqual(needs(reduce(failed, { type: "message", from, since }, at(4))), left ? ["error"] : []);
     assert.equal(!!reduce(limited, { type: "message", from, since }, at(4)).quota, left);
   }
+});
+test("D3: a developer's message keeps what its turn raised beside an open ask, and is done only with the facts from before it", () => {
+  const ask = reduce(newEntry("a1"), { type: "crash", detail: "Compile failed" }, at(2)), brief = { state: "open", kind: "action", source: "follow-up" } as unknown as Brief;
+  for (const [since, left] of [[at(2), ["error"]], [at(3), []]] as const) assert.deepEqual(needs(reduce({ ...ask, brief }, { type: "message", from: "tom", since }, at(4))), left);
+  const red = reduce(newEntry("a1"), { type: "ci", dedupeKey: "acme/app#1:abc:checks", detail: "Lint" }, at(2));
+  for (const [since, left, done] of [[at(2), ["ci"], false], [at(3), [], true]] as const) {
+    const e = reduce(red, { type: "message", from: "tom", since }, at(4));
+    assert.deepEqual([needs(e), Object.values(e.notified ?? {}).some(kinds => "checks:done" in kinds)], [left, done]);
+  }
+});
+test("D3: a pause told to a parent archived meanwhile is flagged on its child", async () => {
+  const main = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main" }), pauses = [{ id: "x", agentId: "child", turnId: "t1", phase: "attention", dismissed: false } as unknown as GuardPause];
+  let during: (() => Promise<void>) | null = () => archive("main");
+  const { inbox, rows, archive, done } = await unlisted([main, child], { pauses, briefs: { sink: async () => {}, pr: async () => null, call: async () => null, workspaceId: async () => { const run = during; during = null; await run?.(); return "w1"; } } });
+  try {
+    await inbox.apply([{ agentId: "main", event: { type: "reconcile", detail: "Finished" } }]);
+    await inbox.observeGuard();
+    assert.deepEqual([during, needs((await inbox.store.snapshot()).entries.main)], [null, ["finished"]]);
+    await inbox.observeGuard();
+    assert.deepEqual(await rows(), [["child", "paused"]]);
+  } finally { await done(); }
+});
+test("D3: a turn whose start was missed ends a usage limit from before the archive, only while its row is archived", () => {
+  const limited = { ...newEntry("a1"), quota: { at: at(1), provider: "claude" as const, resetsAt: null } };
+  for (const goneAt of [at(2), null]) assert.equal(!!reduce({ ...limited, goneAt }, { type: "reopen", outlived: true }, at(3)).quota, !goneAt);
+  assert.ok(reduce({ ...limited, goneAt: at(2) }, { type: "reopen" }, at(3)).quota, "no turn ran: it still waits");
+});
+test("D3: an end whose start was missed clears nothing from a row that a newer turn opened meanwhile", async () => {
+  const main = agent({ id: "main" }); let during: (() => Promise<void>) | null = null, looks = 0;
+  const { inbox, rows, done } = await unlisted([main], { now: ticking(), briefs: { sink: async () => {}, pr: async () => null, call: async () => null },
+    directory: { agent: async () => { if (during && ++looks > 1) { const run = during; during = null; await run(); } return main; } } }); // the second look is at the archived row
+  try {
+    await inbox.turnEnded(main, failure, "t1"); await inbox.archived(["main"]);
+    during = async () => { await inbox.turnStarted(main, "t3"); await inbox.turnEnded(main, failure, "t3"); };
+    await inbox.turnEnded(main, { kind: "canceled", reason: "Stopped" }, "t2");
+    assert.equal(during, null);
+    assert.deepEqual([await rows(), (await inbox.store.snapshot()).entries.main!.brief?.state], [[["main", "error"]], "open"]);
+  } finally { await done(); }
 });
 test("D3: a child under an archived parent reports for itself as its own only in its parent's workspace", async () => {
   const children = ["w1", "w2"].map(workspaceId => agent({ id: `child-${workspaceId}`, workspaceId, parentAgentId: "main" }));

@@ -374,6 +374,8 @@ export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
   if (event.type === "sign_off") return { type: "sign_off", ...(event.dismissed ? { dismissed: true } : {}) };
   // Undoing a Later only moves the snooze back: the brief was never collapsed, so nothing reopens.
   if (event.type === "undo") return prev?.undo?.kind === "snooze" ? null : { type: "undo" };
+  // The card of a failure or pause from before the archive ends with its flag, as at any turn start.
+  if (event.type === "reopen") return event.outlived && prev?.goneAt ? { type: "turn_start" } : null;
   if (event.type === "permission_resolved") return event.at && !prev?.needs?.reasons.some(resolvedBy(event)) ? null : { type: "permission_resolved" };
   // A Follow-up PR card closes with its fact: reviewers on its own, a review card once neither CI nor threads hold.
   if (event.type === "facts_live") {
@@ -754,6 +756,7 @@ export class Inbox {
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
     // A child that reports for itself clears only what was there before: its turn may have failed already, and its
     // parent would have kept that. An agent with a row of its own clears it all, as ever.
+    // Not for every agent: the end of the turn before can be written during this start, and its failure would then stay.
     const since = root.own ? startedAt : undefined, newer = (b: Brief | null | undefined) => !!since && !!b && b.at >= since;
     await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation", since }, brief: prev => newer(prev.brief) ? null : brief }]);
     // heard-words-allow-nothing: it picks nothing, and the agent isn't asked to record it.
@@ -1030,14 +1033,14 @@ export class Inbox {
    * the caller knows the agent runs (a turn start, its own tool call), else Paseo's snapshot decides. Invariant 111.
    * `outlived`: a turn runs whose start this worker missed, so a failure or pause from before the archive is over.
    */
-  private async reopening(agentId: string, live: boolean, outlived = false, purpose?: "parent"): Promise<{ agentId: string; event: InboxEvent; brief?: BriefDecider }[]> {
+  private async reopening(agentId: string, live: boolean, outlived = false, purpose?: "parent"): Promise<{ agentId: string; event: InboxEvent }[]> {
     if (!(await this.store.snapshot()).entries[agentId]?.goneAt) return [];
     if (!live) {
       // Read after the row: an archive reaches the directory first, then the row.
       const agent = await this.o.directory.agent(agentId, purpose).catch(() => null);
       if (!agent || agent.archivedAt) return [];
     }
-    return [{ agentId, event: { type: "reopen" } }, ...(outlived ? [{ agentId, event: { type: "message", from: "automation" } as const, brief: () => ({ type: "turn_start" }) as const }] : [])];
+    return [{ agentId, event: { type: "reopen", outlived } }];
   }
 
   /** An unarchived agent's archived row reopens. `runs`: it called a tool (needs_you), so a turn of its own runs. */
