@@ -1,0 +1,1 @@
+- Pressing Send them in the same moment as the agent sends that answer itself now also resolves the thread, and no card says the answer wasn't sent when it was.
