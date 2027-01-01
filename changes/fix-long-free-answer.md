@@ -1,1 +1,0 @@
-- A long answer to a question without options is no longer refused.

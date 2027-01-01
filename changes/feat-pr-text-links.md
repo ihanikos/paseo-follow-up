@@ -1,1 +1,0 @@
-- Pull requests: the pull requests and issues that a title, description or comment names are links. Hover to preview a pull request, click to open it.

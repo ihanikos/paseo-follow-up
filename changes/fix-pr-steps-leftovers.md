@@ -1,2 +1,0 @@
-- A message that Smart Session sends again after a full conversation counts as yours, so an agent doesn't ask a second time for what you wrote in it.
-- When an agent stops a merge, the pull request's row says why.

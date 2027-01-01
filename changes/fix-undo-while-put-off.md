@@ -1,1 +1,0 @@
-- Undo right after Send, while Paseo is away, cancels the start. Before, it could say "It's already starting" although nothing was starting.

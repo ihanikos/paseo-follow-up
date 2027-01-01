@@ -1,2 +1,0 @@
-- When an agent asks a question again with newer facts, the card shows the new options and background instead of the old ones.
-- A request to approve or merge pull requests leaves Needs you once they are all merged or closed, also when it says who should approve. An agent can now take back its own finished request.

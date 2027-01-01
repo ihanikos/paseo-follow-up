@@ -1,1 +1,0 @@
-- A review session shows the author's picture on every pull request: in its list, above the one you read, and at the end.

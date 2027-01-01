@@ -1,1 +1,0 @@
-- A Slack or Telegram message that reaches the Assistant just as it finishes something else is no longer taken as answered. The Assistant still answers it, and gets no second copy of one it already worked on.

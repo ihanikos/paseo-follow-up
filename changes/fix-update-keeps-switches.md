@@ -1,2 +1,0 @@
-- An update from before 2.8.0 could switch off Sources and approving prompts by itself, and one from before 2.7.0 also AI priority. Sources and AI priority now stay as they were. Approving prompts stays off until you turn it on again.
-- If an earlier update may have switched off Sources, Needs you says so once, with a button to turn it on.

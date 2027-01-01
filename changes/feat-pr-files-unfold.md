@@ -1,1 +1,0 @@
-- Pull requests: in Files' All view, press the bar between two parts of a diff to see the unchanged lines there, all of them or 20 at a time.

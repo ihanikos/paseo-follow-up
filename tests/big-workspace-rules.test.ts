@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { HOME_MODEL_MARK, judge, table, type Cost, type Readings } from "../scripts/big-workspace-rules.mjs";
+import { HOME_MODEL_MARK, judge, readsIn, table, type Cost, type Readings } from "../scripts/big-workspace-rules.mjs";
 
 const none: Cost = { commits: 0, renders: 0, long: 0, calls: 0, models: 0, restyled: 0, pushes: 0, reads: 0, bytes: 0 };
 const PHASES = { open: { renders: 13_000, calls: 34_000, restyled: 5_700, long: 2 }, idle: { renders: 200, calls: 380_000, bytes: 9_500, long: 1 }, scroll: { renders: 28_000, calls: 4_000, restyled: 17_000, long: 60 } };
@@ -72,4 +72,13 @@ test("the mark the check finds Home's model by is still in it", async () => {
   const home = await readFile("shared/home.ts", "utf8");
   const body = home.slice(home.indexOf("export function buildHome("));
   assert.ok(body.slice(body.indexOf("HomeModel {")).includes(`input.${HOME_MODEL_MARK}`));
+});
+
+test("reads sent together in one call count one by one: two such calls are fine, the same read in both is not", () => {
+  const start = [{ name: "follow.home-feed", input: {} }, { name: "follow.reads", input: { reads: [{ name: "follow.agent-titles" }, { name: "follow.usage" }] } }];
+  const reload = (...names: string[]) => ({ reload: { ...run().reload, reads: readsIn([...start, { name: "follow.reads", input: { reads: names.map(name => ({ name })) } }]) } });
+  assert.deepEqual(judge(run(undefined, reload("follow.onboarding", "follow.release-notes"))), []);
+  only(run(undefined, reload("follow.release-notes", "follow.usage")), /^reload: follow\.usage was read 2 times$/);
+  only(run(undefined, reload("follow.release-notes", "follow.context-list")), /follow\.context-list was read, and the home feed carries it/);
+  assert.deepEqual(readsIn([{ name: "follow.reads", input: null }]), { "follow.reads": 1 }, "one that can't be read is still counted");
 });

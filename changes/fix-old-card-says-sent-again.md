@@ -1,1 +1,0 @@
-- When a card in Slack or Telegram is sent again, its old message now says so, and no longer says "Closed in Paseo."

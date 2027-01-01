@@ -1,1 +1,0 @@
-- A Slack or Telegram line goes on by itself after a moment when its saved token or settings couldn't be read. Before, it could stop without a word until Paseo's next restart.

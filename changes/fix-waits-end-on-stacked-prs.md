@@ -1,1 +1,0 @@
-- An agent waiting for checks hears of a failure at once, with what still runs. On a stacked pull request the wait no longer hangs on Graphite's check, which stays open until the one below merges.

@@ -1,1 +1,0 @@
-- Paseo opens much sooner after a restart: Follow-up now comes ready built, so Paseo no longer builds it from hundreds of files at every start.

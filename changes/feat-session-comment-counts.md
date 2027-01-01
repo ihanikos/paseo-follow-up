@@ -1,3 +1,0 @@
-- A pull request says how many of its comments are resolved, like 3/4, on every list and at its head, where a press goes to the first open one.
-- The list in a review session is as wide as you drag it.
-- The Pull requests page closes with a short Close button.

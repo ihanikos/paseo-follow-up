@@ -1,1 +1,0 @@
-- Follow-up asks Paseo for far fewer agent lists, so Paseo 0.23 has less work on a computer with many agents.

@@ -1,1 +1,0 @@
-- An answer on a card is matched to the question it was given on.

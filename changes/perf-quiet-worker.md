@@ -1,1 +1,0 @@
-- Follow-up uses less of your computer while nothing happens, most of all in a workspace with many finished pull requests.

@@ -1,1 +1,0 @@
-- Agents can ask to be told when a PR is approved or merged, not only when its checks finish, in any workspace. They hear once, with what they wanted to do then, instead of checking in a loop. The Assistant can do it too.

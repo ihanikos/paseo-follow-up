@@ -1,1 +1,0 @@
-- The Assistant now starts every turn knowing which of its questions are still open, exactly as you see them under Asks you, so it doesn't ask you the same thing again.

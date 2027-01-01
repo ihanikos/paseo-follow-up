@@ -25,6 +25,13 @@ const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
 const total = (bytes, wanted) => Object.entries(bytes).reduce((n, [name, b]) => n + (wanted(name) ? b : 0), 0);
 const isList = name => LISTS.includes(name);
 
+/** How often each read was asked for. `follow.reads` is several of them in one call (invariant 1614): a start sends more than one, so what counts is what is in them. */
+export function readsIn(asked) {
+  const reads = {};
+  for (const a of asked) for (const { name } of a.name === "follow.reads" ? a.input?.reads ?? [a] : [a]) reads[name] = (reads[name] ?? 0) + 1;
+  return reads;
+}
+
 /** Every broken limit as one line; none: it passes. A run that measured nothing is a problem, never a pass. */
 export function judge({ rounds, bursts, first, reload }) {
   const problems = [];

@@ -1,2 +1,0 @@
-- In a review session, a pull request that only moved to a newer base stays approvable.
-- When its own code did change, one button shows the new commits right where Approve was. Any time you can't approve, it says why there.

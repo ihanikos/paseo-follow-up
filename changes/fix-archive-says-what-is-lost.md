@@ -1,1 +1,0 @@
-- Archiving a workspace now says that files only in its worktree folder, such as ones git ignores, are gone for good. It used to promise that Paseo could bring everything back.

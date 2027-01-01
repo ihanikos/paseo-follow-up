@@ -1,1 +1,0 @@
-- A repair on its way to the agent that opened the pull request is no longer passed on to another agent when Follow-up stops at that moment. After the restart it checks the agent's chat and sends it only if it isn't there.

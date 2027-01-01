@@ -1,1 +1,0 @@
-- Opening the app asks the host for less at once: small reads that start together go as one call, and setup, What's new and the pull request count wait until the first screen is drawn.

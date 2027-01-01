@@ -1,1 +1,0 @@
-- When an agent says its own helper is already on a request, the request comes back only when that helper has ended, something changed on GitHub, or two hours have passed. Before, it could come back again and again while the helper worked.

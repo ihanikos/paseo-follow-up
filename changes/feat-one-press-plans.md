@@ -1,1 +1,0 @@
-- The Assistant can start one workspace for several Linear issues at once, and passes on what the issues don't say, such as the order, marked as its own words.

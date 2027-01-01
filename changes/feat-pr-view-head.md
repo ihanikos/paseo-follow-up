@@ -1,1 +1,0 @@
-- Pull requests: descriptions and comments are easier to read, with softer text, clearer sections and bullets, and no boxes behind inline code. The author's picture is under the title, and a press copies the branch.

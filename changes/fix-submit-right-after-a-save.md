@@ -1,1 +1,0 @@
-- Submit pressed right after a review's Summary was saved no longer says that something else was written: the review goes, with your words.

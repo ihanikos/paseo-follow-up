@@ -1,1 +1,0 @@
-- Pull requests: Files can show every diff in one scroll, side by side, with the file tree pinned beside them. Pick All next to List and Tree; a button gives the files the whole page.

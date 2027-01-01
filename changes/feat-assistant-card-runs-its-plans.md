@@ -1,1 +1,0 @@
-- One press on the Assistant's card now also sends its message to an agent, asks reviewers, tidies the list or changes a setting. The card says exactly what the press does, and nothing runs if that has changed.
