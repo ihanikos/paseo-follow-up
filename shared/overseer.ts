@@ -456,42 +456,64 @@ const STAYS_HERE = /* @__PURE__ */ (() => {
 const NOT_THE_WORK = /\b(?:i['\u2019]?(?:ll|m)|i will|i am) (?:just |still )?(?:keep|keeping|stay|staying|continue|continuing|go on|working|wait)\b[^,;.!?\n]{0,60} here\b|\b(?:don['\u2019]?t|do not) (?:do|start|continue|run|keep|stay|go on)(?: (?:it|this|that|them|working))? (?:in )?here\b/gi;
 const staysHere = (words: string) => STAYS_HERE.test(words.replace(NOT_THE_WORK, ""));
 
-// a yes that isn't one: with a condition, with another answer behind it, or a question
-/** "if the checks pass", "once Dana is back", "later". */
-const WAITS = /* @__PURE__ */ (() => String.raw`(?:if|once|when|unless|until|till|after(?! all\b)|before|as soon as|provided|assuming|wait|later|tomorrow|tonight|next week|maybe|perhaps|only (?:if|when|after|once))\b`)();
-const WAITS_IN = /* @__PURE__ */ (() => new RegExp(String.raw`\b${WAITS}`))(), WAITS_FIRST = /* @__PURE__ */ (() => new RegExp(String.raw`^(?:(?:and|but|please|just|only|first|then|not)\s+)*${WAITS}`))();
-/** A sentence of its own that puts it off. One that opens with "if" or "when" mostly tells about the work. */
-const WAIT_SENTENCE = /^(?:(?:and|but|please|just)\s+)*(?:wait|later|tomorrow|tonight|next week|maybe|perhaps|once|only (?:if|when|after|once)|after(?! (?:all|that|this)\b))\b/;
-/** "Tell me when it's done" is no condition. */
-const TELL_ME = /\b(?:(?:tell|ping|message|notify) me|let me know)\b.*$/;
-/** "All good", "go with the old one": opens like a yes and is another answer. "Go with ACME-12" is a yes. */
-const OTHER_YES = /^(?:all (?:good|set|done|clear|fine)\b|go (?:to|back|over|through|without|with (?!(?:it|this|that|these|those|them|both|all|your|a new|the (?:new|recommended))\b))\b)/;
+// a yes that isn't one: with a condition on the start itself, with another answer behind it, or a question. Everything
+// else behind a yes is about the work ("once it's up send me the link", "do it before the release") and leaves it a yes.
+const AND = String.raw`(?:(?:and|but|so|please|just|only|maybe|perhaps|first)\s+)*`;
+/** The yes and what it is for, in front of a condition: "go ahead with ACME-12 once ...", "start it when ...". */
+const YES_HEAD = /^(?:(?:yes|yeah|yep|yup|ya|y|sure|ok(?:ay)?|k|go(?: ahead| for it)?|do|start|begin|proceed|please|just|then|with (?:\S*\d\S*|it|this|that|them|both|all)|it|this|that|them|both|all|(?:a|the) new (?:workspace|one)|the workspace)\s+)+/;
+/** "Once the checks pass", "not until Dana is back"; never "as soon as you can", "if possible", "after that" or "when it's done", and never a deadline ("before ..."). */
+const CONDITION = /* @__PURE__ */ (() => new RegExp(String.raw`^${AND}(?:(?:if|once|when|after|as soon as|unless|provided|assuming)\b|not (?:until|till|before)\b)(?! (?:that|this|all|more|again|by|possible|needed|necessary|so|you (?:can|could|want|like|prefer|agree|think so|don['\u2019]?t mind|have|get|need)|you['\u2019]?re (?:ready|free)|(?:that|it)['\u2019]?s (?:ok(?:ay)?|fine)(?: with you)?$|(?:it|this|that|they)(?:['\u2019]?s|['\u2019]?re| is| are)(?: all)? (?:up|running|ready|done|finished|there|started|open|created|live|through))\b) \S`))();
+/** Something to do behind the condition without a comma: "once the checks pass merge it", "after the release we clean up". */
+const THEN_DOES = /(?<!\b(?:you|i|we|they|to|can|could|will|must|should|not))\s(?:send|tell|ping|let|show|give|open|merge|post|push|close|use|add|run|write|ask|make|do|delete|remove|update|check|move|archive|ship|start|fix|keep|leave|skip|ignore|create|build|try|stop|rerun)\s+(?:me|it|this|that|these|them|an?|the|my|your|another|one|us)\b|^(?:and )?after (?!(?:we|you|i|they)\b)\S.*\s(?:we|you|i|let['\u2019]?s|please)\s/;
+/** "Later", "tomorrow please", "maybe", "wait for Dana": all there is to that part. "Later we can add tests" isn't. */
+const NOT_NOW = /* @__PURE__ */ (() => new RegExp(String.raw`^${AND}(?:(?:later|tomorrow|tonight|next week)(?: (?:today|on|morning|evening|please|is (?:fine|better|ok(?:ay)?)))*$|not (?:today|now|yet)$|wait(?:$| (?:for|until|till)\b(?!.*\b(?:before|then|and)\b)))|^(?:but )?(?:maybe|perhaps)$`))();
+/** Behind a condition: what goes on about it or the start, and never a thing to do once it holds. */
+const GOES_ON = /^(?:(?:and|but|or|not|otherwise|thanks|thank you|please|ok(?:ay)?|with|in|on|for|using|that|if|once|when|after|unless)\b|(?:then |you can |please )*(?:start|begin|go ahead|go for it|do it|yes|(?:open|create|make|spin up) (?:it|.*\b(?:workspace|worktree)))\b)/;
+/** Whether the part at `n` of a sentence puts a condition on the start. */
+function conditional(said: readonly string[], n: number): boolean {
+  const p = said[n]!, part = p.replace(YES_HEAD, "");
+  if (NOT_NOW.test(part)) return true;
+  return CONDITION.test(part) && !THEN_DOES.test(part) && (n + 1 >= said.length || GOES_ON.test(said[n + 1]!));
+}
+/** "All set", "go with the old one", "go to the docs first": opens like a yes and is another answer. "Go with ACME-12" is a yes. */
+const OTHER_YES = /^(?:all (?:set|done|clear)\b|go (?:to|back|over|through(?! with)|without|with (?!(?:it|this|that|these|those|them|both|all|your|a new|the (?:new|recommended))\b))\b)/;
 /** One word that names an issue or a pull request, as typed or in lower case. */
 const namesOne = (word: string) => linearKeyMatches(word, { anyCase: true }).length > 0 || refsIn(word).length > 0;
 const otherYes = (part: string) => OTHER_YES.test(part) && !namesOne(/^go with (\S+)/.exec(part)?.[1] ?? "");
 /** "Leave it", "no to the workspace": a part of its own that says no. "Leave the scope broad" and "no rush" are none. */
 const DROPS = /^(?:(?:and|but|just|please|so|then|actually|oh)\s+)*(?:(?:leave|skip|drop|forget|cancel|stop) (?:it|this|that|these|those|them|both|all)(?: (?:alone|here|there|be|out|for now|as (?:it )?is))?$|(?:no|nope|nah)(?:$| to\b)|don['\u2019]?t$|hold (?:off|on)\b|never ?mind|not needed)/;
-const OLD_ONE = /\b(?:go with|use|reuse|in|into|stay (?:in|with)|stick with) (?:the|that|your|my) (?:old|existing|current|same|other) (?:one|workspace|worktree|chat|agent)\b/;
+/** "Here", "do it in this workspace", "use the old one", "no new workspace": a part of its own that keeps the work here. "Send it here" and "and continue here" are about the rest. */
+const PART_STAYS = /* @__PURE__ */ (() => {
+  const old = "(?:this|your|the (?:same|current|existing|old))", end = String.raw`(?: (?:instead|please|for now|now|then))*$`;
+  return new RegExp([
+    String.raw`(?:(?:do|start|run|handle|fix|finish|keep|leave|make) (?:it|this|that|them) |(?:stay|continue|carry on|keep (?:going|working)|work) )?(?:right )?(?:(?:in )?here|in ${old} (?:workspace|worktree|chat))${end}`,
+    String.raw`(?:(?:go with|(?:re)?use|stay (?:in|with)|stick with|keep) ${old} (?:workspace|worktree|chat)|(?:go with|(?:re)?use|in|into|stay (?:in|with)|stick with) (?:the|that|your|my) (?:old|existing|current|same|other) one)${end}`,
+    String.raw`(?:with )?(?:no|not|not in|no need for|without|instead of|rather than|(?:don['\u2019]?t|do not) (?:start|open|create|make|use|need|want))(?: (?:an?|any|the|its own))? (?:(?:${NEW_WORD} )*(?:workspace|worktree)|(?:${NEW_WORD} )+agent)(?: (?:for (?:it|this|that|these|now)|needed|necessary))?${end}`,
+  ].map(r => `^(?:(?:but|just|please|only|yes|ok|sure) )*${r}`).join("|"));
+})();
 /** "All but ACME-14": the issue named is the one that isn't meant. */
-const allBut = (message: string) => [...message.matchAll(/\b(?:but|except(?: for)?|other than|apart from)\s+(\S+)/g)].some(m => namesOne(m[1]!));
+const allBut = (message: string) => [...message.matchAll(/\b(?:(?:all|both|each|everything|them|these|those),?\s+but|except(?: for)?|other than|apart from)\s+(\S+)/g)].some(m => namesOne(m[1]!));
 /** The first words of a message, past "ok," and "great,". */
 const opening = (parts: readonly string[]) => (parts[0] ?? "").replace(/^(?:ok(?:ay)?|great|cool|thanks|perfect)\b[\s,]*/, "").trim() || (parts[0] ?? "");
 /**
  * Whether what reads like a yes or a request isn't one yet, or is another answer: "yes, once the checks pass", "yes?",
- * "all good, leave it", "do it here". Only for such a message: elsewhere the same words are about the work. A request
- * with a condition ("start a new workspace when I'm back") is left to `startAsk`, which wants a plain one.
+ * "all good, leave it", "do it here". Only for such a message: elsewhere the same words are about the work. Their yes
+ * counts as said (an instruction behind it is no condition), so what isn't clear stays a yes. A request with a condition
+ * ("start a new workspace when I'm back") is left to `startAsk`, which wants a plain one.
  */
 function notYetAYes(message: string): boolean {
   const m = message.toLowerCase().trim(), parts = clauses(m), yes = !!parts[0] && (YES.test(parts[0]) || YES.test(opening(parts)));
   if (plainlyAsks(m) || !yes && !parts.some(requests)) return false;
-  if (staysHere(m) || OLD_ONE.test(m) || yes && allBut(m)) return true;
-  return m.split(/(?<=[.!?])\s+|\n+/).some((sentence, i) => {
-    if (i && yes && WAIT_SENTENCE.test(sentence)) return true;
-    const said = sentence.split(/[,;(\u2013\u2014]+|\s-\s|\s(?=but\s)/).map(p => p.replace(/[.!)]+$/, "").replace(TELL_ME, "").trim()).filter(Boolean);
-    const says = !!said[0] && (YES.test(said[0]) || YES.test(opening(said)));
+  if (yes && allBut(m)) return true;
+  const sentences = m.split(/(?<=[.!?])\s+|\n+/).map(text => ({ text, said: text.split(/[,;(\u2013\u2014]+|\s-\s|\s(?=but\s)/).map(p => p.replace(/[.!)]+$/, "").trim()).filter(Boolean) }));
+  const plainYes = sentences.some(({ said }) => said.some(p => YES.test(p) && !otherYes(p)));
+  return sentences.some(({ text, said }, i) => {
     // "Yes?" asks back.
-    if (/^(?:yes|yeah|yep|yup|ya|y|sure|ok(?:ay)?|k|go(?: ahead)?|really)\s*\?+$/.test(sentence)) return true;
-    return said.some((p, n) => DROPS.test(p) || YES.test(p) && (otherYes(p) || WAITS_IN.test(p)) || n > 0 && says && WAITS_FIRST.test(p));
+    if (/^(?:yes|yeah|yep|yup|ya|y|sure|ok(?:ay)?|k|go(?: ahead)?|really)\s*\?+$/.test(text)) return true;
+    const says = !!said[0] && (YES.test(said[0]) || YES.test(opening(said)));
+    return said.some((p, n) => DROPS.test(p) || PART_STAYS.test(p) || !plainYes && otherYes(p)
+      // A sentence of its own that opens with "if" or "when" mostly tells about the work.
+      || (says ? n > 0 || YES.test(p) : i > 0 && yes && n === 0 && !/^(?:and |but )?(?:if|when)\b/.test(p)) && conditional(said, n));
   });
 }
 

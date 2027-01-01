@@ -272,6 +272,17 @@ test("a yes with a condition, or with another answer behind it, starts nothing, 
     "yes. If it fails, tell me", "yes. The bug shows when you scroll", "yes, and leave the scope broad", "yes, start it and archive the old one", "yes, start it, I'll keep working here", "yes, start it. I'll stay here"]) {
     assert.deepEqual(startApproval(m, ONE)?.keys, ["ACME-12"], m); assert.deepEqual(card(m)?.keys, ["ACME-12"], m);
   }
+  // Their yes with an instruction is a yes: only a condition on the start itself, or another answer, is none.
+  for (const m of ["yes, after that do the docs", "yes please, later we can add tests", "yes, maybe with the newer model", "sure, and once it's up send me the link", "yes, do it before the release", "yes, start it before tomorrow",
+    "yes, then merge it once the checks pass", "yes. When it's done, open a draft PR", "yes, once the checks pass, merge it", "yes, once the checks pass merge it", "yes, if it fails, use the small one", "yes, if possible", "yes, if you want", "yes, as soon as you can", "yes, when you have time", "yes. Once it's up, tell me",
+    "yes. After the release we clean up", "yes, before Monday", "yes, and send the report here", "yes, same fixtures as in the old one", "yes, go with the small fixture", "ok, go with the small fixture", "yes, once more", "yes, provided by the other team", "all good, go ahead", "go through with it", "yes, perhaps use the small one", "yes, tomorrow we can look at it together"]) {
+    assert.ok(startApproval(m, ONE), m); assert.ok(startAsk([{ message: m, proposal: ONE }]), m); assert.ok(card(m), m);
+  }
+  for (const m of ["yes, once the checks pass, start it", "yes, once the checks pass, and use the small fixture", "yes, but not until Dana is back", "yes, after the release", "yes, as soon as Dana is back", "yes, unless the checks fail", "yes, tomorrow please", "yes, but not today", "yes, maybe", "yes, continue here", "yes, but no new workspace", "yes, use the old one", "yes, without a new workspace", "start it tomorrow"]) {
+    assert.equal(startApproval(m, ONE), null, m); assert.equal(startAsk([{ message: m, proposal: ONE }]), null, m); assert.equal(card(m), null, m);
+  }
+  assert.ok(startApproval("yes, and continue here with the review", ONE));
+  for (const label of ["Yes, before the release", "Yes, and once it's up send the link", "Yes, maybe with the newer model"]) assert.deepEqual(picked(label)?.keys, ["ACME-12"], label);
   for (const label of ["Yes, start it today", "New workspace, don't continue here"]) assert.deepEqual(picked(label)?.keys, ["ACME-12"], label);
   // The issue behind "but" or "except" is the one that isn't meant.
   for (const m of ["all but ACME-14", "both, except for ACME-14"]) assert.equal(startApproval(m, TWO), null, m);

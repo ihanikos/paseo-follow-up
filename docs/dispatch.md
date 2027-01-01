@@ -168,7 +168,8 @@ developer's words; `brief`, `title`, `project`, `host`, `model` (an id, or `prov
   Only a plain request runs it: a start verb whose object is the workspace ("open a new workspace for the flaky test"),
   or work sent to a separate, dedicated or top-level workspace or its own ("look into the export in a separate
   workspace"), or a yes when the agent's last question offered one, in the chat or typed on a card. A yes with a condition
-  ("yes, once the checks pass") or with another answer behind it ("yes, but do it here") doesn't. "In a new workspace" after other work, a "workspace
+  ("yes, once the checks pass") or with another answer behind it ("yes, but do it here") doesn't; an instruction or a
+  deadline behind it ("yes, once it's up send me the link", "yes, do it before the release") leaves it a yes. "In a new workspace" after other work, a "workspace
   button" and "but not yet" don't. Anything else is a dry run with a plan id, as `dispatch` is. The sentences are rows
   in `tests/start-approval-corpus.test.ts`. An older message that already started a workspace asks for nothing more.
 - **The words arrive as they were said.** `task` goes as it is when it's in the developer's messages. When it isn't,
