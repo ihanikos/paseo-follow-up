@@ -399,6 +399,8 @@ export function keptLedger<L extends { at: string; by?: string; action?: string;
 const LIST_FRESH_MS = 3_000;
 /** The longest one directory call (list agents, clear the unread dot) may stay in flight. */
 const DIRECTORY_MS = 20_000;
+/** How long a press may wait to learn whether an agent is this host's: inside the 500 ms every press is answered in (tests/rpc-ack.test.ts). */
+const PRESS_LOOKUP_MS = 400;
 /** How many answer messages are kept per agent until a turn of its ends by itself. */
 const ANSWERS_HEARD_MAX = 20;
 /** What a turn asks, from its needs_you record. */
@@ -1377,11 +1379,12 @@ export class Inbox {
   /**
    * The agents this host has never had: no entry here, and Paseo answered that it has no such agent. A press on one
    * can't be done here, so it is refused instead of reading as done. An agent of a background workspace or one
-   * that just started has no entry either, but Paseo knows it; a lookup that fails or takes too long says nothing, so the press goes on.
+   * that just started has no entry either, but Paseo knows it: one listed already is not asked about. The press waits for
+   * this, so a lookup that fails or takes longer than `PRESS_LOOKUP_MS` says nothing and the press goes on.
    */
   private async strangers(ids: readonly string[]): Promise<ReadonlySet<string>> {
     const { entries } = await this.store.snapshot();
-    const absent = await Promise.all(ids.filter(id => !entries[id]).map(async id => (await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about the agent in time").catch(() => undefined)) === null ? [id] : []));
+    const absent = await Promise.all(ids.filter(id => !entries[id] && this.o.directory.status?.(id) == null).map(async id => (await withDeadline(this.o.directory.agent(id), PRESS_LOOKUP_MS, "Paseo didn't answer about the agent in time").catch(() => undefined)) === null ? [id] : []));
     return new Set(absent.flat());
   }
 
