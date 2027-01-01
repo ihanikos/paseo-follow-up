@@ -1,3 +1,0 @@
-- Send now sends exactly the comment you pressed it on, once, also while an agent is adding one of its own.
-- Send in the bar of a review session shows words you saved earlier before they go, and a double press never sends the next PR's comments.
-- In Needs your review, a PR you already reviewed counts its wait from the first request or push after that, and a narrow row shows the whole wait on hover.

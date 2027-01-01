@@ -1,1 +1,0 @@
-- When GitHub returns only some of a pull request's comments, its page still says whether you answered the newest change request.

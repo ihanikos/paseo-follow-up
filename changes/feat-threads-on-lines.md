@@ -1,1 +1,0 @@
-- With every file's diff open, comments on the code show right under the line they are about. Reply and resolve them there.

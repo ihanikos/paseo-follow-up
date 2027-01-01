@@ -1,1 +1,0 @@
-- The Assistant starts what you ask it to start, however you ask and whatever came in between. Undo takes a start back for an hour. In Settings → Agents you choose whether it asks you before it starts its own ideas.

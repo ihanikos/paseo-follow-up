@@ -1,1 +1,0 @@
-- An agent you detach from its parent and reopen no longer has its Follow-up calls refused for up to a minute.

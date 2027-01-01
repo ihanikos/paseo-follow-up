@@ -1,1 +1,0 @@
-- An agent's shell commands (gh, gt, glab) now ask first too, like its tools. What no tool can do, such as a comment, gets a card with Allow once. A step inside a script isn't seen.

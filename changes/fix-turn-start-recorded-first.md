@@ -1,1 +1,0 @@
-- On agents without Follow-up's hook, a very short turn no longer loses its reminders, and one that already synced isn't asked to sync again.

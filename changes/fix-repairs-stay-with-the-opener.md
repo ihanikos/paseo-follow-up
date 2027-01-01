@@ -1,1 +1,0 @@
-- Failed checks, conflicts and review comments go to the agent that opened the PR, and wait while it works. The agent above it, or your main agent, hears only when nothing has moved for an hour.

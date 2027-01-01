@@ -1,4 +1,4 @@
-import type { ExcludedStack, Workspace } from "../shared/model";
+import type { ExcludedStack, State, Workspace } from "../shared/model";
 import { finishedTask } from "../shared/finished";
 
 /**
@@ -60,4 +60,17 @@ export function excludeStack(w: Workspace, stack: string, reason: string, obliga
   }
   w.completion = null; w.declaration = null; w.updatedAt = at;
   return record;
+}
+
+/**
+ * exclude_stack's answer: the workspace, and the record the write made or found. Both are returned from the write, which
+ * hands on plain data: a part of its draft carried out any other way is a Proxy, which Paseo can't send, and the failed
+ * send ends the whole worker.
+ */
+export async function excludeStackAnswer(store: { mutate<T>(change: (state: State) => T): Promise<T> }, find: (state: State) => Workspace, stack: string, reason: string, obligationIds: string[], at: string, only?: string[]): Promise<Workspace & { excluded: ExcludedStack }> {
+  const { workspace, excluded } = await store.mutate(state => {
+    const w = find(state), excluded = excludeStack(w, stack, reason, obligationIds, at, only);
+    return { workspace: w, excluded };
+  });
+  return { ...workspace, excluded };
 }

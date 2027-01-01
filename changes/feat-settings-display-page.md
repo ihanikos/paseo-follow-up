@@ -1,1 +1,0 @@
-- Settings → Display is shorter: Follow-up in the sidebar is one choice with its buttons beside it, and so is what a workspace's header button opens, or no button at all.

@@ -1,1 +1,0 @@
-- Hide Needs your review on the Pull requests page and its number leaves the sidebar too. Show it again and the number is back.

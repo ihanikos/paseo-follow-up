@@ -1,1 +1,0 @@
-- A start queued for another host now starts there once, even when the connection drops at the wrong moment or two of your devices have Follow-up open. Both hosts need this version.

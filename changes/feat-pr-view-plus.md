@@ -1,2 +1,0 @@
-- Pull requests: a + beside Reviewers, Labels and Assignees adds them on the PR's page, with Undo. Agents can do the same. GitHub only for labels and assignees.
-- Fixed: agents can use every option of the tools that find a Compass source, send a PR to an agent, or change agent, update and priority settings. Some were refused.

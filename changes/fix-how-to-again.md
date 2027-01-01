@@ -1,1 +1,0 @@
-- **Give tips to an agent that runs other agents** now repeats its short how-to after a compaction, and gives it to every agent that runs others in a followed workspace, not only the main agent.

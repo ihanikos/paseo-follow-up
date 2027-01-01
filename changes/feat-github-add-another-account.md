@@ -1,1 +1,0 @@
-- Settings → Connections → GitHub can add another GitHub account. Only Follow-up uses it; your terminal and agents keep the computer's own.

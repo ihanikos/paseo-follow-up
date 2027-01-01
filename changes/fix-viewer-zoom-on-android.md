@@ -1,1 +1,0 @@
-- In the phone app you can zoom any image you open with two fingers and move it with one, on Android too.

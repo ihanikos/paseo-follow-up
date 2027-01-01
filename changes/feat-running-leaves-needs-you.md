@@ -1,1 +1,0 @@
-- A command you ran from its card leaves Needs you and its counts while it runs; the workspace shows as working and says what runs. It comes back when the command asks you something or fails. After Stop the agent hears that you stopped it.

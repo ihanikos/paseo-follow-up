@@ -1,1 +1,0 @@
-- Reviewing for hours no longer uses up your GitHub limit: refreshing the Pull requests list costs a small part of what it did, and every pull request is still read as often as before.

@@ -1,1 +1,0 @@
-- Settings → General starts with updates. Beta, What's new and past updates share one fold, language and the two keys are one card, and setup, reports and what Follow-up reads are under Help.

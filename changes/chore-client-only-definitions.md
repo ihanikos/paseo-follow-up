@@ -1,1 +1,0 @@
-- Settings → Dispatch: while no project has a branch of its own, New branches start from says "Every project", not "Everywhere else".

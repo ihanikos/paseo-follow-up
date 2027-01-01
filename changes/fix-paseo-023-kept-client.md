@@ -1,2 +1,0 @@
-- On Paseo 0.23, messages from Slack or Telegram, answers on the Assistant's cards and summaries work as before.
-- When Paseo doesn't answer while a workspace is being started, Follow-up asks again instead of calling it failed, and never makes a second one.

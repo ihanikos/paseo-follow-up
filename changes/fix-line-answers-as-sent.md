@@ -1,1 +1,0 @@
-- What the Assistant is told about a message it sent to Slack or Telegram is what really went out, also with pictures or when it tries again.

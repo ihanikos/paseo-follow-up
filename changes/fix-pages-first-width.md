@@ -1,1 +1,0 @@
-- Pages that change their layout with the window, such as a pull request and the activity page, are drawn at the right width from the start. On a slow computer their text no longer moves just after it appears.

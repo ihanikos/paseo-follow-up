@@ -1,1 +1,0 @@
-- More ways of writing a merge in an agent's command are checked before they run.

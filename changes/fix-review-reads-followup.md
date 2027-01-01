@@ -1,1 +1,0 @@
-- With a fifth of your GitHub limit left, the open Pull requests page keeps refreshing, also when Follow-up's background reads already wait for the reset.

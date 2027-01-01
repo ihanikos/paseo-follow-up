@@ -1,1 +1,0 @@
-- Pull requests: the page uses a large monitor better. The columns share the width, reviewers show by name, more rows show when the window is tall, and a wide pull request shows its conversation next to the description.

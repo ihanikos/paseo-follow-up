@@ -1,1 +1,0 @@
-- Pull requests: in Files' All view, tick Viewed on a file to fold it. It's GitHub's own mark, so it shows on github.com too, and a file pushed to since then opens again.

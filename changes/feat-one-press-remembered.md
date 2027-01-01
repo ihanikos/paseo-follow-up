@@ -1,1 +1,0 @@
-- The Assistant remembers a start you approved on its card, even when you wrote something else in between. "Not now" or Skip takes it back.

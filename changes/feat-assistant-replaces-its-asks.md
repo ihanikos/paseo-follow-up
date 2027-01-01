@@ -1,1 +1,0 @@
-- When you answer the Assistant in chat, it can now mark its question as answered, take back one that no longer matters, or replace several old ones with a new one, so fewer outdated questions stay under Asks you.

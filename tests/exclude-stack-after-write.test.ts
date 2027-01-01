@@ -5,7 +5,9 @@
 // every workspace tool's receipt.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { excludeStack } from "../server/exclusions";
+import { excludeStack, excludeStackAnswer } from "../server/exclusions";
+import { Store } from "../server/store";
+import { tempDir, testStore } from "./support/store-temp-dir";
 import { registerPr } from "../server/register-pr";
 import { compact, tools } from "../server/mcp.mjs";
 import * as contracts from "../shared/contracts";
@@ -68,6 +70,23 @@ test("exclude_stack's receipt comes from its own write, never a lookup of what t
   // A record named some other way (an exclusion stored before 2.10) is never looked up by name.
   const legacy = { ...excluded, name: `${a.key}, ${b.key}` };
   assert.doesNotThrow(() => compact("exclude_stack", { stack: "acme-stack", reason: "x" }, { ...w, excludedStacks: [legacy], excluded: legacy }));
+});
+
+// 2027-01-01: the record left the write as a part of the store's draft. Paseo sends an answer as it is (structured clone), a
+// draft can't be cloned, and the failed send ended the whole worker, which Paseo doesn't start again.
+test("exclude_stack's answer can be sent: a whole stack, some of its PRs, and the same call again", async t => {
+  const { a, b, c } = stackOfThree(), store = testStore(Store, await tempDir(t, "follow-exclude-answer-"));
+  const other = pr({ key: "acme/api#5", repo: "acme/api", number: 5, stack: "api-work" });
+  await store.mutate(s => { s.workspaces.push(workspace({ prs: [a, b, c, other], obligations: [task("rollout", "waived", [a.key, b.key])] as never })); });
+  const exclude = async (stack: string, prs?: string[]) => structuredClone(await excludeStackAnswer(store, s => s.workspaces[0]!, stack, "Wrong slug", [], "2026-01-01T10:00:00Z", prs));
+  for (const _ of ["first", "again"]) {
+    const some = await exclude("acme-stack", [a.key, b.key]);
+    assert.deepEqual([some.excluded.prs.map(p => p.key), some.excluded.obligations.map(o => o.id), some.prs.map(p => p.key)], [[a.key, b.key], ["rollout"], [c.key, other.key]]);
+  }
+  for (const _ of ["first", "again"]) {
+    const whole = await exclude("api-work");
+    assert.deepEqual([whole.excluded.name, whole.excluded.prs.map(p => p.key), whole.prs.map(p => p.key), whole.excludedStacks.length], ["api-work", [other.key], [c.key], 2]);
+  }
 });
 
 // The class: a receipt never throws when the item the call named is not in the reply (the write moved it).

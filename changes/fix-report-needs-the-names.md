@@ -1,1 +1,0 @@
-- Report an issue stops and says why when Follow-up can't read which private names to hide, instead of going on.

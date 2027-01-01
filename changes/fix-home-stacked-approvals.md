@@ -1,1 +1,0 @@
-- Fixed: Home no longer calls a stacked PR approved after one approval when its branch asks for two. It counts as the pull request page does.

@@ -1,1 +1,0 @@
-- Setting up Slack: the link beside the Bot token now opens Install App, the page in Slack where you install the app and copy the token.
