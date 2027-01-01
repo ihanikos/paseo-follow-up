@@ -923,6 +923,61 @@ test("D3: a subagent's turn that started on its own row is over once it ends on 
     assert.equal(inbox.currentTurn("sub"), null);
   } finally { await done(); }
 });
+test("D3: a prompt asked while Follow-up checks another with the same id is still remembered", async () => {
+  let now = Date.parse(at(1)), during: (() => Promise<void>) | null = null;
+  const main = agent({ id: "main", pendingPermissionIds: [] }), [first, second] = ["first", "second"].map(id => agent({ id, parentAgentId: "main", pendingPermissionIds: id === "first" ? ["p"] : [] })) as [AgentInfo, AgentInfo];
+  const { inbox, rows, done } = await unlisted([main, first, second], { now: () => now, directory: { agents: async () => { const list = structuredClone([main, first, second]), work = during; during = null; await work?.(); return list; } } });
+  try {
+    await inbox.permissionRequested(first, { id: "p", title: "Push?" });
+    now += 31_000;
+    during = async () => { second.pendingPermissionIds = ["p"]; await inbox.permissionRequested(second, { id: "p", title: "Push?" }); };
+    await inbox.reconcilePermissions();
+    first.pendingPermissionIds = []; await inbox.permissionResolved(first, "p");
+    assert.deepEqual([await rows(), inbox.pendingPermissions()], [[["main", "permission"]], ["main"]], "the second is open");
+    second.pendingPermissionIds = []; await inbox.permissionResolved(second, "p");
+    assert.deepEqual([(await rows()).flatMap(r => r.slice(1)), inbox.pendingPermissions()], [[], []]);
+  } finally { await done(); }
+});
+test("D3: a running turn counts only for an agent with a row of its own, not for a subagent or a helper", async () => {
+  const agents = [agent({ id: "main" }), agent({ id: "sub", parentAgentId: "main" }), agent({ id: "helper", background: true })];
+  const { inbox, done } = await unlisted(agents);
+  try {
+    for (const a of agents) await inbox.turnStarted(a, "t1");
+    assert.deepEqual(agents.map(a => inbox.currentTurn(a.id)?.turnId ?? null), ["t1", null, null]);
+  } finally { await done(); }
+});
+// Paseo answers each read 20 ms late, so a turn's end arrives while its start is still being read.
+test("D3: a turn that ends, or is followed by the next, while its start is still read keeps its own start", async t => {
+  const main = agent({ id: "main" }), wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  let nextRead = 20;
+  const slow = async (call?: () => unknown) => {
+    const { directory, none } = fake([main]), late = <T,>(read: () => T) => async () => { const ms = nextRead; nextRead = 20; await wait(ms); return read(); };
+    return service([main], { directory: { ...directory, agent: late(() => main), turnStart: async () => [{ type: "user_message", text: "Is the build done?" }], turnItems: late(() => [{ type: "assistant_message", text: "Yes" }]) },
+      sources: none, briefs: { sink: async () => {}, pr: async () => null, call: async () => call?.() ?? null } as unknown as BriefHost });
+  };
+  for (const gap of [0, 1, 30]) await t.test(`its end ${gap} ms after its start`, async () => {
+    const { inbox, done } = await slow(() => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "done", ask: "Nothing needed" } }));
+    try {
+      await mark(inbox);
+      const start = inbox.turnStarted(main, "t1"); if (gap) await wait(gap);
+      await Promise.all([start, inbox.turnEnded(main, { kind: "completed" }, "t1")]);
+      assert.deepEqual([needs((await inbox.store.snapshot()).entries.main), inbox.currentTurn("main")], [["finished"], null], "the developer asked, so its Done shows");
+    } finally { await done(); }
+  });
+  await t.test("the next turn starts before this one's end is done", async () => {
+    const { inbox, done } = await slow();
+    try {
+      await mark(inbox);
+      await inbox.turnStarted(main, "t1");
+      nextRead = 120; // the end's first
+      const end = inbox.turnEnded(main, { kind: "completed" }, "t1"), next = inbox.turnStarted(main, "t2");
+      await Promise.all([end, next]);
+      assert.equal(inbox.currentTurn("main")?.turnId, "t2");
+      await inbox.turnEnded(main, { kind: "completed" }, "t2");
+      assert.equal(inbox.currentTurn("main"), null);
+    } finally { await done(); }
+  });
+});
 test("D3: two parents' subagents with one request id: answering one clears its own parent's flag", async t => { for (const by of ["its event", "no event"]) await t.test(`by ${by}`, async () => {
   let now = Date.parse(at(1));
   const [one, two] = ["one", "two"].map(id => agent({ id, parentAgentId: `main-${id}`, pendingPermissionIds: ["p"] })) as [AgentInfo, AgentInfo];

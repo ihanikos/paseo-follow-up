@@ -717,17 +717,20 @@ export class Inbox {
   }
 
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
-    if (!await this.on()) { this.live.add(agent.id); return; }
+    // Before any await (invariant 1363): the end of a short turn comes while this start still reads, and takes it.
+    const turn: { turnId: string | null; at: number; asked?: boolean } = { turnId: turnId ?? null, at: this.now() };
+    this.turns.set(agent.id, turn);
+    const notItsOwn = () => { if (this.turns.get(agent.id) === turn) this.turns.delete(agent.id); };
+    if (!await this.on()) { notItsOwn(); this.live.add(agent.id); return; }
     const current = await this.turnAgent(agent);
-    if (!current) return this.helperStarted(agent.id);
+    if (!current) { notItsOwn(); return this.helperStarted(agent.id); }
     this.live.add(agent.id);
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
     // A failure or pause from before the archive is over: left on, it would make a subagent its own root for this start.
     await this.apply(await this.reopening(agent.id, true, true));
     const root = await this.root(current);
-    if (root.subagent) return this.clearLeftover(agent.id);
-    const at = this.now();
-    this.turns.set(agent.id, { turnId: turnId ?? null, at });
+    if (root.subagent) { notItsOwn(); return this.clearLeftover(agent.id); }
+    const { at } = turn;
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
     this.hears(agent.id, items);
     const prompt = turnPrompt(items);
@@ -744,7 +747,7 @@ export class Inbox {
     const spoken = marked ? await theirOwn({ type: "user_message", text: prompt.message!.text, ...(messageId ? { messageId } : {}), ...(clientMessageId ? { clientMessageId } : {}) }, at, agent.id, this.o.sources) : null;
     const words = spoken ?? (prompt.message ? wordsIn(prompt.message.text) : null);
     const answers = sender === "tom" && !isCompactCommand(prompt.message?.text) && !(words === "" && prompt.message?.text.trim());
-    if (answers) this.turns.set(agent.id, { turnId: turnId ?? null, at, asked: true });
+    if (answers) turn.asked = true;
     const brief: BriefEvent = answers ? { type: "message", text: words } : { type: "turn_start" };
     await this.apply([{ agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
     // heard-words-allow-nothing: it picks nothing, and the agent isn't asked to record it.
@@ -789,7 +792,8 @@ export class Inbox {
     // The turn's end, before any await: a next turn can start while this one's brief is built (sources).
     const endedAt = this.now();
     this.live.delete(agent.id);
-    // Its start goes whoever it was for: left behind, a later turn whose start was missed would read it as its own.
+    // Its start goes whoever it was for: left behind, a later turn whose start was missed would read it as its own. Taken
+    // here, it is never the next turn's.
     const started = this.turns.get(agent.id);
     this.turns.delete(agent.id);
     if (!await this.on()) return;
@@ -818,9 +822,6 @@ export class Inbox {
     }
     // After a plugin reload mid-turn the turn start is lost; anything stated since the previous brief belongs to this turn.
     const turnAt = started?.at ?? null;
-    // A turn the developer started (their own message): its declared Done is an update, not silence (invariant 281).
-    // Unknown after a reload, so it stays quiet: an agent's own follow-up turns never raise one.
-    const asked = !!started?.asked;
     const since = turnAt ?? await this.previousBriefAt(root.rootId);
     let stated = await this.sources(agent.id, since, turnId, endedAt);
     const read = () => (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
@@ -850,6 +851,10 @@ export class Inbox {
       const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, !stated.agent && !moved);
       const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
       const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && (prev.brief?.source === "none" || briefAsks(prev.brief, prev) && prev.brief.source === "agent") ? { type: "moved_on" } : null);
+      // A turn the developer started (their own message): its declared Done is an update, not silence (invariant 281).
+      // Unknown after a reload, so it stays quiet: an agent's own follow-up turns never raise one. Read last: the start of
+      // a short turn may still be finding out whose message it was.
+      const asked = !!started?.asked;
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, commandPending, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
     } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
       // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
@@ -946,7 +951,7 @@ export class Inbox {
    * | live                    | not known (*) | holds while a live agent of its workspace that may report to it shows the prompt, or has unknown prompts |
    * | live                    | both          | holds while either does; unknown prompts of an agent not known to have asked don't count |
    *
-   * `stillAsks`: archived or gone, no; else its prompts say, and unknown prompts or no answer are a yes.
+   * `stillAsks`: archived or gone, no; else its prompts say, and unknown prompts, no answer, or asked since the list was read are a yes.
    * (*) "import", or a request from before a restart: `pending` is in memory only.
    */
   async reconcilePermissions(): Promise<void> {
@@ -961,6 +966,7 @@ export class Inbox {
     const prompts = () => [...this.pending].map(([key, asked]) => ({ key, asked, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }));
     const unflagged = prompts().filter(({ asked, requestId }) => !state.entries[asked.on]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
     if (!open.length && !unflagged.length) return;
+    const before = new Set(this.pending.values());
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
     const rows = open.filter(o => { const a = byId.get(o.rootId); return !!a && !a.archivedAt; });
@@ -973,10 +979,11 @@ export class Inbox {
       unlisted.set(id, await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about an agent's prompt in time").catch(() => undefined));
     });
     for (const { asked } of askedOf) asked.lookedAt = now;
-    /** Whether an asker may still show its prompt, wherever it is now. Not asked, no answer, or prompts unknown, is no "answered". */
-    const stillAsks = ({ agentId, requestId }: { agentId: string; requestId: string }) => {
+    /** Whether an asker may still show its prompt, wherever it is now. Not asked, no answer, or prompts unknown, is no
+     * "answered", and a list from before the prompt says nothing about it. */
+    const stillAsks = ({ agentId, requestId, asked }: ReturnType<typeof prompts>[number]) => {
       const a = byId.get(agentId) ?? unlisted.get(agentId);
-      return a === undefined || !!a && !a.archivedAt && (a.pendingPermissionIds?.includes(requestId) ?? true);
+      return !before.has(asked) || a === undefined || !!a && !a.archivedAt && (a.pendingPermissionIds?.includes(requestId) ?? true);
     };
     // One that is over no longer counts, also while another with its id holds their row. Not one asked again since.
     const forget = (asked: ReturnType<typeof prompts>) => { for (const p of asked) if (this.pending.get(p.key) === p.asked && !stillAsks(p)) this.pending.delete(p.key); };
