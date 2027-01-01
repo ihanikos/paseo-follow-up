@@ -2,17 +2,18 @@ import ts from "typescript-5";
 import { bindings, parse, visit } from "./store-temp-dir-guard";
 
 /**
- * tests-write-only-in-their-own-home (invariant 1707). Finds a file-system write whose path starts at a home or config
- * dir the file didn't choose: homedir(), userInfo().homedir or one of the variables below, followed through this file's
- * variables, small functions and path building. Read from the syntax tree, never run.
+ * tests-write-only-in-their-own-home (invariant 1707). Finds a file-system write whose path starts at a home or
+ * config dir the file didn't choose: homedir(), userInfo().homedir or one of the variables below, followed through
+ * this file's variables, small functions and path building. Read from the syntax tree, never run.
  *
- * process.env.X is the file's own after `process.env.X = dir` or `Object.assign(process.env, { X: dir })` above the use,
- * in its block or one around it, until its old value comes back. Set any other way (a hook, a helper, a loop over names)
- * it still counts as the developer's: write to `dir` itself. homedir() needs both HOME and USERPROFILE set.
+ * process.env.X is the file's own after `process.env.X = dir` or `Object.assign(process.env, { X: dir })` above the
+ * use, in its block or one around it, until a change like these gives the old value back. Set any other way (in each
+ * branch of an if, a hook, a helper, a loop over names) it still counts as the developer's: write to `dir` itself.
+ * homedir() needs both HOME and USERPROFILE set.
  *
- * Not seen: a path that comes from another file, through a parameter, an object's field or an array's element, a callback's argument or
- * destructuring in a loop; a write inside a helper, the code under test or a shell command. For those the preload's own
- * home is the protection.
+ * Not seen: a path that comes from another file, through a parameter, an object's field or an array's element, a
+ * callback's argument or destructuring in a loop; a write inside a helper, the code under test or a shell command.
+ * For those the preload's own home is the protection.
  */
 const HOME_KEYS = /^(HOME|USERPROFILE|PASEO_HOME|CLAUDE_CONFIG_DIR|CLAUDE_SECURESTORAGE_CONFIG_DIR|CODEX_HOME|GH_CONFIG_DIR|XDG_(CONFIG|DATA|STATE|CACHE)_HOME)$/;
 /** Which arguments of a write are written to. */
@@ -85,7 +86,7 @@ export function homeWriteProblems(file: string, source: string): string[] {
   const around = (node: ts.Node, is: (n: ts.Node) => boolean) => { let n = node.parent; while (!ts.isSourceFile(n) && !is(n)) n = n.parent; return n; };
   /**
    * Whether one of the changes that can hold at `use` gives such a dir. A change above it, in its block or one around it,
-   * replaces those before it; one above it in an if, a loop, a finally or the like may have run. A variable's change in
+   * replaces those before it; one above it in an if, a switch, a loop, a finally or the like may have run. A variable's change in
    * another function (a hook) may have run too; process.env's there is not followed, as it mostly gives the home back.
    */
   const holds = (changes: readonly Change[], use: ts.Node, hooks: boolean): boolean => {
@@ -93,7 +94,7 @@ export function homeWriteProblems(file: string, source: string): string[] {
     for (const c of changes) {
       if (c === DEVELOPERS) { can.push(c); continue; }
       const above = c.at.end <= use.pos || ts.isFunctionDeclaration(c.at), fn = around(c.at, ts.isFunctionLike);
-      const always = !c.sometimes && inside(use, around(c.at, n => ts.isBlock(n) || ts.isFunctionLike(n) || ts.isIfStatement(n) || ts.isIterationStatement(n, false)));
+      const always = !c.sometimes && inside(use, around(c.at, n => ts.isBlock(n) || ts.isFunctionLike(n) || ts.isIfStatement(n) || ts.isCaseOrDefaultClause(n) || ts.isIterationStatement(n, false)));
       if (above && always) can = [c];
       else if (above && inside(use, fn) || hooks && fn !== around(use, ts.isFunctionLike)) can.push(c);
     }

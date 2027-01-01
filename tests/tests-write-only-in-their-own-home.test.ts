@@ -33,6 +33,7 @@ const UNSAFE: Record<string, string> = {
   "its home given back in a finally": `const saved = process.env.HOME; Object.assign(process.env, { HOME: dir, USERPROFILE: dir }); try { run(); } finally { process.env.HOME = saved; } mkdirSync(join(homedir(), "x"));`,
   "its home given back in an if": `const saved = process.env.HOME; Object.assign(process.env, { HOME: dir, USERPROFILE: dir }); if (done) { process.env.HOME = saved; } mkdirSync(join(homedir(), "x"));`,
   "a home set only sometimes": `if (ci) process.env.CODEX_HOME = dir; process.env.CODEX_HOME ??= dir; mkdirSync(process.env.CODEX_HOME!);`,
+  "set in a switch": `let d = dir; switch (k) { case "a": d = homedir(); break; default: d = dir; } mkdirSync(d); switch (k) { case "a": process.env.CODEX_HOME = dir; } mkdirSync(process.env.CODEX_HOME!);`,
   "set in a hook": `let dir: string; before(() => { dir = homedir(); }); test("a", () => { mkdirSync(dir); });`,
   "set twice in one line": `let b: string; const a = b = homedir(); mkdirSync(a);`,
   "its home given back": `const saved = process.env.HOME; Object.assign(process.env, { HOME: dir, USERPROFILE: dir }); process.env.HOME = saved; mkdirSync(join(homedir(), "x"));`,

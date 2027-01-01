@@ -1,4 +1,4 @@
-import "./hermetic-env.mjs"; // also when this file runs directly: no account, endpoint or home of the developer's
+import "./hermetic-env.mjs"; // also when this file runs directly: not the account or endpoint the developer's shell names
 import { fileTempDir, rm, tempDir } from "./support/store-temp-dir";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
