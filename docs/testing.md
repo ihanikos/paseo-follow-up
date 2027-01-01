@@ -25,6 +25,13 @@ not a patch for one instance.
   the file ends. `server/daemon.ts` reads `PASEO_HOME` once, at import, so a test that imports the server before it sets
   its own still never reaches your `~/.paseo` (`tests/tests-have-their-own-home.test.ts`). Always run tests with that
   preload; a test that needs another home sets it before it imports the server.
+- **No write in your home, run directly either** (invariant 1707). `USERPROFILE` follows `HOME`, and inherited Claude,
+  Codex, gh and XDG dirs are dropped. A file run without the preload has none of that, so a test never writes to a path
+  from `homedir()` or one of those variables: it makes a `tempDir` and points the variable at it first. Don't mock
+  `homedir()`: child processes wouldn't see it. `tests/tests-write-only-in-their-own-home.test.ts` scans every file under
+  `tests/`, following variables, small functions and path building within one file. It doesn't see a path from another
+  file, a parameter, an object's field or a callback, nor a write inside a helper, the code under test or a shell
+  command; `fileTempDir(prefix, homedir())` is allowed, as it makes and removes only its own new directory.
 - **A run leaves the tree clean** (invariant 498). Tests write only under temp dirs: `tempDir(t, prefix)`, or
   `fileTempDir(prefix)` for a whole file's sync fixture builders (`tests/support/store-temp-dir.ts`), never `""` or a
   relative dir, which join to the checkout. CI fails when a run leaves anything changed or untracked.

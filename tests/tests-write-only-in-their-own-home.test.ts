@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { homeWriteProblems } from "./support/home-write-guard";
+
+/**
+ * tests-write-only-in-their-own-home. 2026-12-31: a test wrote its sample settings to join(homedir(), ".claude"). Run
+ * directly, without the suite's preload, it replaced the developer's Claude and Codex settings. The sources below are
+ * only read, never run.
+ */
+const lines = (source: string) => homeWriteProblems("sample.test.ts", source).map(p => Number(/:(\d+):/.exec(p)![1]));
+
+const UNSAFE: Record<string, string> = {
+  "homedir() joined in place": `await writeFile(join(homedir(), ".claude", "settings.json"), "{}");`,
+  "os.homedir() and fs.": `fs.mkdirSync(path.join(os.homedir(), ".codex"), { recursive: true });`,
+  "a renamed import": `import { homedir as h } from "node:os"; import { writeFileSync as put } from "node:fs"; put(join(h(), "x"), "");`,
+  "a renamed dynamic import": `const { writeFile: put } = await import("node:fs/promises"); await put(join(homedir(), "x"), "");`,
+  "userInfo().homedir": `rmSync(join(userInfo().homedir, ".claude"), { recursive: true });`,
+  "a variable of a variable": `const home = homedir(), claude = join(home, ".claude"); const file = resolve(claude, "settings.json"); appendFileSync(file, "");`,
+  "a variable set later": `let dir: string; dir = process.env.HOME!; await rm(dir);`,
+  "a function that returns it": `const codex = () => join(homedir(), ".codex"); function config() { return join(codex(), "config.toml"); } unlinkSync(config());`,
+  "a template and a +": "await mkdir(`${process.env.HOME}/.claude`); await mkdir(process.env.HOME + \"/.codex\");",
+  "a fallback": `const dir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"); await unlink(join(dir, "x"));`,
+  "process.env destructured or aliased": `const { CODEX_HOME: codex } = process.env; await mkdir(codex!); const env = process.env; await mkdir(env["USERPROFILE"]!);`,
+  "a loop over paths": `for (const dir of [join(homedir(), ".claude"), join(homedir(), ".codex")]) mkdirSync(dir);`,
+  "moved or linked onto it": `await rename(join(dir, "a"), join(homedir(), "a")); copyFileSync("a", join(homedir(), "a")); symlinkSync(dir, join(homedir(), "a"));`,
+  "moved away from it": `renameSync(join(homedir(), ".claude"), dir);`,
+  "opened for writing": `openSync(join(homedir(), "x"), "w"); createWriteStream(join(homedir(), "x"));`,
+  "another test's home": `test("a", () => { process.env.HOME = dir; }); test("b", () => { mkdirSync(join(homedir(), "x")); });`,
+  "its home given back": `const saved = process.env.HOME; process.env.HOME = dir; process.env.HOME = saved; mkdirSync(join(homedir(), "x"));`,
+  ...Object.fromEntries(["HOME", "USERPROFILE", "PASEO_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
+    .map(key => [`process.env.${key}`, `writeFileSync(join(process.env.${key}!, "x"), "");`])),
+};
+const SAFE: Record<string, string> = {
+  "reads": `readFileSync(join(homedir(), ".claude", "settings.json")); existsSync(process.env.HOME!); openSync(join(homedir(), "x"), "r"); await open(join(homedir(), "x")); copyFileSync(join(homedir(), "a"), join(dir, "a"));`,
+  "a temp dir": `const home = await tempDir(t, "home-"); await mkdir(join(home, ".claude")); writeFileSync(join(home, ".claude", "settings.json"), homedir());`,
+  "a temp dir made in the home dir": `const dir = fileTempDir(".sock-", homedir()); writeFileSync(join(dir, "x"), "");`,
+  "the home's path below a temp dir": "await mkdir(join(dir, homedir())); await mkdir(`${dir}${homedir()}`);",
+  "a home the test set first": `process.env.HOME = dir; process.env.CODEX_HOME = join(dir, ".codex"); await mkdir(join(homedir(), ".claude")); await mkdir(process.env.CODEX_HOME);`,
+  "a home set with Object.assign": `Object.assign(process.env, { HOME: dir, PASEO_HOME: join(dir, ".paseo") }); await mkdir(process.env.PASEO_HOME!); await mkdir(homedir());`,
+  "a child's environment": `const env = { ...process.env, HOME: dir }; await mkdir(join(env.HOME, "x"));`,
+  "the same name in another scope": `{ const home = homedir(); readFileSync(home); } { const home = tempDirSync(); mkdirSync(home); } const f = (home: string) => mkdirSync(home);`,
+  "a mention": `const text = 'writeFileSync(join(homedir(), "x"))'; // rmSync(homedir())`,
+};
+
+test("tests-write-only-in-their-own-home: the test that replaced the developer's settings is found, each write of it", () => {
+  // As it was in background-ai-with-room.test.ts.
+  assert.deepEqual(lines([
+    `import { homedir } from "node:os";`,
+    `await mkdir(join(homedir(), ".claude"), { recursive: true }); await mkdir(join(homedir(), ".codex"), { recursive: true });`,
+    `await writeFile(join(homedir(), ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://models.example.com" } }));`,
+    `await writeFile(join(homedir(), ".codex", "config.toml"), "model_provider = \\"acme\\"\\n");`,
+  ].join("\n")), [2, 2, 3, 4]);
+});
+for (const [what, source] of Object.entries(UNSAFE)) test(`tests-write-only-in-their-own-home: found: ${what}`, () => assert.notDeepEqual(lines(source), []));
+for (const [what, source] of Object.entries(SAFE)) test(`tests-write-only-in-their-own-home: allowed: ${what}`, () => assert.deepEqual(lines(source), []));
+
+test("tests-write-only-in-their-own-home: no file under tests/ writes to a home or config dir it didn't make", () => {
+  const files = (readdirSync("tests", { recursive: true }) as string[]).filter(f => /\.[cm]?[jt]sx?$/.test(f) && !f.includes("node_modules"));
+  assert.ok(files.length > 1000, `${files.length} files read`);
+  assert.deepEqual(files.flatMap(f => homeWriteProblems(join("tests", f), readFileSync(join("tests", f), "utf8"))), []);
+});

@@ -1,4 +1,4 @@
-import { tempDir } from "./support/store-temp-dir";
+import { fileTempDir, rm, tempDir } from "./support/store-temp-dir";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -12,6 +12,10 @@ import { providerKinds, setProviderKinds } from "../shared/provider-support";
 
 // a-job-waits-only-for-its-own-account. 2026-12-24: every background job waited while any Claude account was over 85%,
 // so with several accounts one full week held all of them for days, though they never run on that account.
+
+// Which account a job runs on is read from both CLIs' settings: this file's own, also when it runs without the suite's preload.
+const claude = fileTempDir("ai-room-claude-"), codex = fileTempDir("ai-room-codex-");
+Object.assign(process.env, { CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex });
 
 const NOW = Date.parse("2026-03-04T10:00:00Z"), HOUR = 3_600_000;
 const iso = (hours: number) => new Date(NOW + hours * HOUR).toISOString();
@@ -98,13 +102,6 @@ test("no reading at all runs; without ZeroSub the one account is the login; with
 
 test("which account a provider's jobs run on: the CLI's login, unless it brings its own home, key, endpoint or command", async t => {
   const dir = await tempDir(t, "ai-room-"), login = (family: "claude" | "codex", model: string): JobAccount => ({ family, model, login: true });
-  // This file can run directly, without the suite's temporary home. Point both readers at the fixtures too.
-  const claude = join(dir, ".claude"), codex = join(dir, ".codex");
-  for (const [key, path] of Object.entries({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex })) {
-    const saved = process.env[key];
-    t.after(() => { if (saved === undefined) delete process.env[key]; else process.env[key] = saved; });
-    process.env[key] = path;
-  }
   const custom = (id: string, base: string, more: object = {}) => ({ [id]: { extends: base, label: id, ...more } });
   setProviderKinds(providerKinds({ agents: { providers: { ...custom("label", "claude"), ...custom("wrapped", "claude", { command: ["/opt/acme/claude", "--verbose"] }), ...custom("proxy", "claude", { env: { HTTPS_PROXY: "http://proxy.example.com" } }),
     ...custom("home", "claude", { env: { CLAUDE_CONFIG_DIR: dir } }), ...custom("key", "claude", { env: { ANTHROPIC_API_KEY: "invented" } }), ...custom("router", "claude", { command: ["acme-router", "claude"] }),
@@ -115,11 +112,10 @@ test("which account a provider's jobs run on: the CLI's login, unless it brings 
     assert.deepEqual(await jobAccount("mapped", "haiku"), login("claude", ""), "the login's account, but not surely that model");
     assert.deepEqual(await jobAccount("codex", "m"), login("codex", "m")); assert.equal(await jobAccount("opencode", "m"), null);
     // The developer's own settings can send the built-in ones elsewhere too.
-    await mkdir(claude); await mkdir(codex);
-    await writeFile(join(claude, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://models.example.com" } }), { flag: "wx" });
-    await writeFile(join(codex, "config.toml"), 'model_provider = "acme"\n', { flag: "wx" });
+    await writeFile(join(claude, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://models.example.com" } }));
+    await writeFile(join(codex, "config.toml"), 'model_provider = "acme"\n');
     assert.equal((await jobAccount("claude", "haiku"))!.login, false); assert.equal((await jobAccount("codex", "m"))!.login, false);
-  } finally { setProviderKinds({}); }
+  } finally { setProviderKinds({}); await rm(join(claude, "settings.json"), { force: true }); await rm(join(codex, "config.toml"), { force: true }); }
 });
 
 test("the whole line is in the developer's zone, with the weekday when it isn't today", () => {
