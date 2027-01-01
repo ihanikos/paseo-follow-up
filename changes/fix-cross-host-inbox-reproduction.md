@@ -1,0 +1,3 @@
+- Needs you now shows questions and requests from an agent that works for an agent in another workspace. It also shows failures and permission requests from an agent whose parent was archived or is a plugin's helper.
+- An agent's open question now stays in Needs you after a turn in which the agent did nothing itself, for example when a background job ended.
+- When you follow a workspace whose main agent runs in the background, Needs you now shows that agent's own failures and finishes too, and its next turn clears a failure or pause from one of its subagents.

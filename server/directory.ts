@@ -116,6 +116,9 @@ export class DaemonDirectory {
    * (server/helper-workspaces.ts, background-only-workspaces-never-list) learns each workspace's kind from it.
    */
   onAgentsSeen: (agents: readonly Agent[]) => void = () => {};
+  /** An agent was archived (when), or its turn started (null), which unarchived it. The rows hold no helper but a
+   * followed workspace's main agent, so whoever keeps another patches its own copy. */
+  onArchiveMoved: (agentId: string, archivedAt: string | null) => void = () => {};
   /** What Follow-up follows (index.server.ts sets it): a full read asks about the ones Paseo's plain list leaves out. */
   follows: () => Promise<readonly Followed[]> = async () => [];
   /** The followed workspaces the plain list left out, by id: their main agent, and the read that asked since the last full one. */
@@ -340,6 +343,8 @@ export class DaemonDirectory {
   }
   /** Without helpers, as every list; a followed workspace's main agent counts, also one made in the background itself. */
   private ownAgents(agents: { agent: Agent }[]) { this.onAgentsSeen(agents.map(row => row.agent)); return agents.filter(({ agent }) => !isBackgroundAgent(agent) || this.isFollowedMain(agent)); }
+  /** Whether it is the main agent of a followed background workspace now, also before a read brings its row. */
+  followsMain(id: string): boolean { return [...this.asides].some(([workspaceId, { mainAgentId }]) => mainAgentId === id && this.isAside(workspaceId)); }
   private isFollowedMain(agent: Agent): boolean { return this.isAside(agent.workspaceId) && this.asides.get(agent.workspaceId!)?.mainAgentId === agent.id; }
   /**
    * The rows with this followed workspace in them, also when Paseo's plain list leaves it out: the full read asked, or it
@@ -568,6 +573,8 @@ export class DaemonDirectory {
     const extra = ids.flatMap(id => { const a = this.archived.get(id); if (!a || have.has(id)) return []; this.archived.delete(id); this.archived.set(id, a); return [a]; });
     return extra.length ? [...agents, ...extra] : [...agents];
   }
+  /** Whether this agent's archive is still remembered: its next turn ends that. Only looks. */
+  remembersArchive(id: string): boolean { return this.archived.has(id); }
   /** The rows as they stand (never waits or asks the daemon), plus the remembered archived agents among `ids`. */
   snapshotFor(ids: readonly string[]): DirectoryRows | null {
     const rows = this.rows;
@@ -667,6 +674,7 @@ export class DaemonDirectory {
     this.archived.delete(agent.id);
     // Newer than whatever a read in flight answers, and than a close before it (loaded again since).
     this.sinceReads(agent.id, () => ({ turn: { id: turnId }, archivedAt: null }));
+    this.onArchiveMoved(agent.id, null);
     this.patch(agent.id, a => { a.status = "running"; a.activeTurn = { id: turnId }; a.archivedAt = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
   }
@@ -685,6 +693,7 @@ export class DaemonDirectory {
   agentArchived(agentId: string, at: string): void {
     this.joins.delete(agentId);
     this.sinceReads(agentId, since => ({ ...since, archivedAt: at }));
+    this.onArchiveMoved(agentId, at);
     this.patch(agentId, a => { a.archivedAt = at; this.remember(a); });
   }
   agentClosed(agentId: string): void {

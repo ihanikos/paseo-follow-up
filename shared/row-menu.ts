@@ -173,7 +173,7 @@ export type RowMenuInput = {
   /** The clock, for the Later choices (default now). */
   now?: Date;
   /** The tracked workspace, when Follow-up follows it. */
-  w?: Pick<Workspace, "id" | "mainAgentId" | "enable_tracking" | "prs"> & Partial<Pick<Workspace, "doneCheckResult" | "completion" | "declaration" | "archived" | "runtimeBusy" | "hold" | "important">> | null;
+  w?: Pick<Workspace, "id" | "mainAgentId" | "contributorAgentIds" | "enable_tracking" | "prs"> & Partial<Pick<Workspace, "doneCheckResult" | "completion" | "declaration" | "archived" | "runtimeBusy" | "hold" | "important">> | null;
   /** needsYou(w): what Answer, Send, Retry and Resume read. */
   needs?: readonly NeedItem[];
   /** Paseo's current branch for the workspace. */
@@ -274,7 +274,8 @@ export function rowMenu(input: RowMenuInput): RowMenuSection[] {
   ]);
 
   // 5. Copy and tidy.
-  const multiRootOther = !!w && !!s.agent && !!s.agentId && s.agentId !== w.mainAgentId;
+  // The worker hands the main role only to a root agent it recorded: a child can have a row of its own too.
+  const multiRootOther = !!w && !!s.agent && !!s.agentId && s.agentId !== w.mainAgentId && !!w.contributorAgentIds?.includes(s.agentId);
   add("tidy", [
     // Invariant 194: every row with a workspace copies its name and id, tracked or not.
     !!s.workspaceId && { key: "copy_name", action: "copy_name", label: t("needsYou.rowMenu.copyWorkspaceName"), icon: "Copy", arg: s.title },

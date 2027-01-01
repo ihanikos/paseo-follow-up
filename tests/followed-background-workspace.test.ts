@@ -3,13 +3,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../server/daemon";
 import { DaemonDirectory } from "../server/directory";
+import { Inbox, type GuardPause } from "../server/inbox";
 import { daemonDirectory } from "../server/inbox-directory";
+import { isRowless } from "../server/background-agents";
 import { AgentCommands, CommandsStore } from "../server/agent-commands";
 import { SETTLE_MS, WorkspaceStatePublisher } from "../server/workspace-state";
 import { WORKSPACE_STATE_KEY, type WorkspaceState } from "../shared/workspace-state";
 import { HistoryCache } from "../server/history-cache";
 import { SessionGuard } from "../server/session-guard";
 import type { State } from "../shared/model";
+import { pickBrief } from "../shared/brief";
 import { clock, workspace } from "./fixtures";
 
 /**
@@ -421,4 +424,199 @@ test("its published word: written once, never again by an unchanged or a failed 
   follows = []; wanted = new Map(); await read(); await read(); await settled(); await read(); await settled();
   assert.deepEqual(writes.slice(2), [["w-bot", null]]);
   assert.deepEqual(rows[1]!.metadata, {});
+});
+
+/** The inbox over that Paseo. `rows`: who has a row, and what flags it. */
+async function inboxOf(agents: Agent[], workspaces: Row[] = [plain, bot], more: object = {}) {
+  const f = fake(workspaces, agents), follows = { now: [followed] }, pauses: GuardPause[] = [];
+  f.directory.follows = async () => follows.now;
+  const inbox = testStore(Inbox, fileTempDir("followed-inbox-"), { enabled: async () => ({ enable_inbox: true, enable_inbox_pr_closed: true }), directory: { ...f.inbox, tail: async () => [], turnItems: async () => [], turnStart: async () => [] },
+    sources: { ledger: () => [], guardHandoffs: () => [], paseo: async () => [] }, guard: async () => pauses, graceMs: 0, settleMs: 0, now: () => f.time.now, ...more } as unknown as ConstructorParameters<typeof Inbox>[1]);
+  await inbox.store.mutate(s => { s.importedAt = s.lastSeen = s.primedAt = s.notifiedAt = iso(clock); });
+  const rows = async () => {
+    f.time.now += 1_000;
+    await f.directory.read({ fresh: true }); await inbox.refreshDirectory();
+    return (await inbox.list()).rows.filter(r => r.needs).map(r => [r.agentId, ...r.needs!.reasons.map(x => x.reason)]).sort();
+  };
+  await rows();
+  return { ...f, inboxDirectory: f.inbox, inbox, rows, pauses, follow: (on: boolean) => { follows.now = on ? [followed] : []; } };
+}
+const child = { id: "child", workspaceId: "w-bot", parentAgentId: "bot" };
+const childOf = (parent: string, patch: Partial<Agent> = {}) => agent("child", "w-bot", { labels: { "paseo.parent-agent-id": parent }, pendingPermissions: [], ...patch } as Partial<Agent>);
+const failed = { kind: "failed", error: { message: "Compile failed" } } as const;
+
+test("its main agent takes its child's alerts, also when it is a background agent itself, and the child's finish stays quiet", async t => {
+  const alerts: Record<string, (i: Awaited<ReturnType<typeof inboxOf>>) => Promise<unknown>> = {
+    error: i => i.inbox.turnEnded(child, failed, "t1"),
+    crash: async i => { await i.inbox.turnStarted(child, "t1"); await i.inbox.closed(child); },
+    paused: i => { i.pauses.push({ id: "p", agentId: "child", turnId: "t1", phase: "attention", dismissed: false } as unknown as GuardPause); return i.inbox.observeGuard(); },
+    permission: i => i.inbox.permissionRequested(child, { id: "p", title: "Push?" }),
+  };
+  for (const background of [false, true]) for (const [name, raise] of Object.entries(alerts)) await t.test(`${name}, background ${background}`, async () => {
+    const i = await inboxOf([agent("bot", "w-bot", background ? { background } as Partial<Agent> : {}), childOf("bot", name === "permission" ? { pendingPermissions: [{ id: "p" }] } as Partial<Agent> : {})]);
+    await i.inbox.turnEnded(child, { kind: "completed" }, "t0");
+    assert.deepEqual(await i.rows(), [], "a finish is its parent's to read");
+    await raise(i);
+    assert.deepEqual(await i.rows(), [["bot", name === "crash" ? "error" : name]]);
+  });
+});
+
+test("a helper no list carries passes its child's alerts on to the main agent above it", async () => {
+  const helper = agent("helper", "w-bot", { background: true, labels: { "paseo.parent-agent-id": "bot" } } as Partial<Agent>);
+  for (const background of [false, true]) {
+    const i = await inboxOf([agent("bot", "w-bot", background ? { background } as Partial<Agent> : {}), helper, childOf("helper")]);
+    await i.inbox.turnEnded({ ...child, parentAgentId: "helper" }, failed, "t1");
+    assert.deepEqual(await i.rows(), [["bot", "error"]], `background ${background}`);
+  }
+});
+
+test("followed or not followed any more while its child's alert is open: the alert shows once, on the entry that holds it, and ends with its cause", async t => {
+  const prompt = { pendingPermissions: [{ id: "p" }] } as Partial<Agent>;
+  const start = async () => { const theirs = childOf("bot", prompt); return { theirs, i: await inboxOf([agent("bot", "w-bot", { background: true } as Partial<Agent>), theirs]) }; };
+  const ask = (i: Awaited<ReturnType<typeof inboxOf>>) => i.inbox.permissionRequested(child, { id: "p", title: "Push?" });
+  await t.test("followed after it was raised", async () => {
+    const { i } = await start();
+    i.follow(false); assert.deepEqual(await i.rows(), []);
+    await i.inbox.refreshDirectory();
+    await i.inbox.turnEnded(child, failed, "t1"); await ask(i);
+    assert.deepEqual(await i.rows(), [], "nothing of a workspace nobody follows shows");
+    i.follow(true);
+    assert.deepEqual(await i.rows(), [["child", "error", "permission"]]);
+    await i.inbox.permissionResolved(child, "p");
+    assert.deepEqual(await i.rows(), [["child", "error"]]);
+    await i.inbox.turnStarted(child, "t2");
+    assert.deepEqual(await i.rows(), []);
+    await i.inbox.turnEnded(child, failed, "t2");
+    assert.deepEqual(await i.rows(), [["bot", "error"]], "handled: its parent reports for it from here on");
+  });
+  await t.test("not followed any more, then followed again", async () => {
+    const { i } = await start();
+    await ask(i);
+    assert.deepEqual(await i.rows(), [["bot", "permission"]]);
+    i.follow(false); assert.deepEqual(await i.rows(), []);
+    i.follow(true); assert.deepEqual(await i.rows(), [["bot", "permission"]]);
+  });
+  await t.test("answered while it wasn't followed", async () => {
+    const { i } = await start();
+    await ask(i); i.follow(false); await i.rows();
+    await i.inbox.permissionResolved(child, "p");
+    i.follow(true); assert.deepEqual(await i.rows(), []);
+  });
+});
+
+test("a background agent that just became its main agent takes its child's alert at the first look, and has no row once unfollowed", async () => {
+  const agents = [agent("old", "w-bot"), agent("bot", "w-bot", { background: true } as Partial<Agent>)], i = await inboxOf(agents);
+  i.directory.follows = async () => [{ ...followed, mainAgentId: "old" }]; await i.rows();
+  agents.push(childOf("bot"));
+  await i.directory.withFollowed(followed);
+  assert.equal(i.directory.cached("bot"), undefined, "no list carries it yet");
+  await i.inbox.turnEnded(child, failed, "t1");
+  i.directory.follows = async () => [followed];
+  assert.deepEqual(await i.rows(), [["bot", "error"]]);
+  i.directory.follows = async () => []; await i.directory.read({ fresh: true });
+  assert.equal((await i.inboxDirectory.agent("bot", "parent"))?.listed, undefined, "the answer from before isn't kept");
+});
+
+test("a followed main agent that is a helper elsewhere keeps its own turns, also when one ran before it was followed: its next turn clears what its child raised", async t => {
+  const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
+  for (const [name, patch] of [["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) for (const before of [false, true]) await t.test(`${name}, ${before ? "a turn before it was followed" : "followed from the start"}`, async () => {
+    const i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>), childOf("bot")]);
+    if (before) { i.follow(false); await i.rows(); await i.inbox.turnStarted(main, "t0"); await i.inbox.turnEnded(main, { kind: "completed" }, "t0"); i.follow(true); assert.deepEqual(await i.rows(), [], "a helper nobody follows finishes quietly"); }
+    for (const raise of ["error", "crash", "paused"]) {
+      if (raise === "error") await i.inbox.turnEnded(child, failed, "t1");
+      if (raise === "crash") { await i.inbox.turnStarted(child, "t1"); await i.inbox.closed(child); }
+      if (raise === "paused") { i.pauses.push({ id: "p", agentId: "child", turnId: "t1", phase: "attention", dismissed: false } as unknown as GuardPause); await i.inbox.observeGuard(); }
+      assert.deepEqual(await i.rows(), [["bot", raise === "crash" ? "error" : raise]]);
+      await i.inbox.turnStarted(main, "t2");
+      assert.deepEqual(await i.rows(), [], raise);
+    }
+    await i.inbox.turnEnded(main, failed, "t2");
+    assert.deepEqual(await i.rows(), [["bot", "error"]], "its own failure");
+    await i.inbox.turnStarted(main, "t3"); i.follow(false); await i.rows();
+    await i.inbox.turnEnded(main, { kind: "completed" }, "t3"); i.follow(true);
+    assert.deepEqual(await i.rows(), [], "not followed any more: quiet again");
+  });
+});
+
+test("a helper that becomes a followed main agent counts from its next turn, before any read lists it: its own failure and its child's are on its row", async t => {
+  const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null, provider: "claude", cwd: "/fixture", title: null };
+  for (const [name, patch] of [["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) for (const how of ["followed while it was archived", "made the main agent"]) for (const whose of ["its own", "its child's"]) await t.test(`${name}, ${how}, ${whose}`, async () => {
+    const archived = how !== "made the main agent", bot = agent("bot", "w-bot", { ...patch, ...(archived ? { archivedAt: iso(clock) } : {}) } as Partial<Agent>), agents = [agent("old", "w-bot"), bot], i = await inboxOf(agents);
+    i.directory.follows = async () => archived ? [] : [{ ...followed, mainAgentId: "old" }]; await i.rows();
+    agents.push(childOf("bot"));
+    await i.inbox.turnStarted(main, "t0"); // a helper so far
+    assert.equal(isRowless((await i.inboxDirectory.agent("bot", "parent"))!), true);
+    await i.directory.withFollowed(followed);
+    assert.equal(i.directory.cached("bot"), undefined, "no read lists it yet");
+    bot.archivedAt = null; Object.assign(bot, running); i.directory.turnStarted(main, "t1");
+    if (whose === "its own") { await i.inbox.turnStarted(main, "t1"); await i.inbox.turnEnded(main, failed, "t1"); } else await i.inbox.turnEnded(child, failed, "c1");
+    i.directory.follows = async () => [followed];
+    assert.deepEqual(await i.rows(), [["bot", "error"]]);
+  });
+});
+
+test("a main agent counts as a followed background workspace's only once Paseo showed that workspace", async () => {
+  const f = fake([plain, bot], [agent("bot", "w-bot", { background: true } as Partial<Agent>)]);
+  await f.directory.read(); f.fail.workspaces = true;
+  await assert.rejects(f.directory.withFollowed(followed), /didn't answer/);
+  assert.equal(f.directory.followsMain("bot"), false);
+  f.fail.workspaces = false; await f.directory.withFollowed(followed);
+  assert.equal(f.directory.followsMain("bot"), true);
+});
+
+test("a followed main agent's old failure, its card or a quota stop ends with its next turn, also one that ran while nobody followed it", async t => {
+  const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
+  for (const [name, patch] of [["a plain agent", {}], ["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) await t.test(name, async () => {
+    const i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>), childOf("bot")], undefined, { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
+    await i.inbox.turnEnded(main, failed, "t1"); assert.deepEqual(await i.rows(), [["bot", "error"]]);
+    i.follow(false); await i.rows(); i.follow(true); assert.deepEqual(await i.rows(), [["bot", "error"]], "no turn since");
+    i.follow(false); await i.rows();
+    await i.inbox.turnStarted(main, "t2"); i.follow(true);
+    assert.deepEqual(await i.rows(), []);
+    const quota = async () => !!(await i.inbox.store.snapshot()).entries.bot?.quota;
+    await i.inbox.turnEnded(main, { kind: "failed", error: { message: "You've hit your usage limit" } }, "t2"); assert.equal(await quota(), true, "a quota stop");
+    i.follow(false); await i.rows();
+    await i.inbox.turnStarted(main, "t3"); assert.equal(await quota(), false);
+    // A card whose flag went before it: an archive kept past its time drops the flag alone.
+    await i.inbox.apply([{ agentId: "bot", event: { type: "crash", detail: "Failed" }, brief: (_prev, next) => ({ type: "create", id: "b", turnId: "t3", content: pickBrief({ error: { message: "Failed" } }), flagged: true, seq: next.seq, questionIds: [], workspaceId: "w-bot" }) }]);
+    await i.inbox.store.mutate(s => { s.entries.bot!.needs = null; });
+    await i.inbox.turnStarted(main, "t4");
+    assert.equal((await i.inbox.store.snapshot()).entries.bot?.brief?.state, "superseded");
+  });
+});
+
+test("a followed main agent's turn is over once it ends, also when nobody follows it by then", async () => {
+  const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
+  const i = await inboxOf([agent("bot", "w-bot", { background: true } as Partial<Agent>)]);
+  await i.inbox.turnStarted(main, "t1"); assert.equal(i.inbox.currentTurn("bot")?.turnId, "t1");
+  i.follow(false); await i.rows();
+  await i.inbox.turnEnded(main, { kind: "completed" }, "t1");
+  assert.equal(i.inbox.currentTurn("bot"), null);
+});
+
+test("a full conversation's card shows in a followed main agent's chat, also when it is a helper elsewhere, and in no helper's nobody follows", async () => {
+  for (const patch of [{}, { background: true }, { labels: { "acme.helper": "1" } }]) {
+    const helper = "background" in patch || "labels" in patch, i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>)], undefined, { full: {} });
+    assert.equal(await i.inbox.showsCard("bot"), true, JSON.stringify(patch));
+    i.follow(false); await i.rows();
+    assert.equal(await i.inbox.showsCard("bot"), !helper, `${JSON.stringify(patch)}, not followed any more`);
+  }
+});
+
+test("a followed main agent looked up while archived is read again once it runs", async t => {
+  for (const [name, patch] of [["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) for (const still of [true, false]) await t.test(`${name}, ${still ? "still followed" : "not followed any more"}`, async () => {
+    const bot = agent("bot", "w-bot", { ...patch, archivedAt: iso(clock) } as Partial<Agent>), i = await inboxOf([agent("other", "w-bot"), bot, childOf("bot")]);
+    const looked = () => i.inboxDirectory.agent("bot", "parent");
+    assert.equal((await looked())?.archivedAt, iso(clock));
+    i.follow(still); await i.directory.read({ fresh: true });
+    assert.equal(i.directory.cached("bot"), undefined, "the list leaves an archived agent out");
+    assert.equal((await i.cost(async () => { for (let n = 0; n < 3; n++) assert.equal((await looked())?.archivedAt, iso(clock)); })).agent, 0, "asked once while it stays archived");
+    const failedOn = async () => { await i.inbox.turnEnded(child, failed, "c"); const { entries } = await i.inbox.store.snapshot(); return ["bot", "child"].filter(id => entries[id]?.needs); };
+    assert.deepEqual(await failedOn(), ["child"], "an archived parent takes no alert");
+    i.time.now += 1_000; await i.inbox.turnStarted(child, "c2");
+    bot.archivedAt = null; i.directory.turnStarted({ id: "bot", workspaceId: "w-bot" } as never, "t1");
+    const now = (await looked())!;
+    assert.deepEqual([now.archivedAt, isRowless(now), !!i.directory.cached("bot")], [null, !still, still]);
+    assert.deepEqual(await failedOn(), [still ? "bot" : "child"]);
+  });
 });

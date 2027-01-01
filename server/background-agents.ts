@@ -73,3 +73,6 @@ export function backgroundAgentsFile(directory: string, agents: Pick<BackgroundA
   const lock = untilLock(directory, () => { const found = agents.ids.some(id => !before.has(id)); agents.forget(before); read(); return found ? save() : undefined; });
   return save;
 }
+
+/** A helper no list carries, so it never has a Needs-you row. A followed workspace's main agent is `listed` and has one. */
+export const isRowless = (a: { background?: boolean; listed?: boolean }): boolean => !!a.background && !a.listed;

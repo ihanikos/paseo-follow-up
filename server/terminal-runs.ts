@@ -193,6 +193,24 @@ export class TerminalRuns {
   cameBack(terminal: string): string[] { return [...this.runs].flatMap(([id, r]) => r.terminal === terminal ? [...this.signIns.get(id)?.past ?? []].filter(k => siteName(k) && endsAt(k)) : []); }
   /** This terminal showed a sign-in. */
   async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }
+  /**
+   * Whether an ask's command, run on a card or opened in a terminal, still has an end to tell: its Run starts or was
+   * typed, its tab opened and it didn't run yet, it runs, or it ended and that isn't told. Once its tab is gone, only
+   * what the next look tells. It only reads, since a look can end the run meanwhile. Asked of the run and not of the
+   * card: a later card for the same command hears this end too.
+   */
+  async pending(workspaceId: string, command: string): Promise<boolean> {
+    await this.restoring;
+    if (this.starting.has(commandKey(workspaceId, command))) return true;
+    for (const [id, run] of this.runs) {
+      if (run.worked || run.workspaceId !== workspaceId || run.command !== command) continue;
+      const events = await this.events(id); if (!events) { if (run.marked !== undefined) return true; continue; }
+      const ends = terminalEnds(events).filter(e => isTheCommand(command, e.command)), untold = ends.length > run.told, runs = starts(run, events.at(-1));
+      // Closed while it ran again: a success before that is told, a failure isn't.
+      if (await this.gone(id, run, events, false) ? (!runs ? untold : untold ? ends.at(-1)!.code === 0 : !!run.terminal) : untold || runs || (run.terminal ? run.marked !== undefined && this.now() - run.at! < STARTED_WITHIN_MS : !ends.length)) return true;
+    }
+    return false;
+  }
   /** Whether a card's command still has a run that will hear its end. */
   hears(terminal: string): boolean { return [...this.runs.values()].some(r => r.terminal === terminal && r.marked !== undefined); }
   private async events(id: string): Promise<TerminalEvent[] | null> { const text = await readFile(join(this.dir, id, "events"), "utf8").catch(() => null); return text === null ? null : terminalEvents(text); }
@@ -216,7 +234,9 @@ export class TerminalRuns {
     return { id, run, start: { command: "/bin/sh", args: [join(this.dir, "shell", "launch.sh"), at, word, terminalName(input.command)] } };
   }
   /** The runs an earlier worker left, picked up where it stopped. */
-  async restore(): Promise<void> {
+  restore(): Promise<void> { return this.restoring = this.readBack(); }
+  private restoring: Promise<void> | null = null;
+  private async readBack(): Promise<void> {
     for (const id of (await readdir(this.dir).catch(() => [] as string[])).filter(n => ID.test(n))) {
       const run = await readFile(join(this.dir, id, "run.json"), "utf8").then(t => JSON.parse(t) as TerminalRun).catch(() => null);
       if (run?.command && run.workspaceId) this.runs.set(id, run); else await this.drop(id);
@@ -245,7 +265,7 @@ export class TerminalRuns {
     if (events === null) { if (run.marked !== undefined && await this.o.asked(run)) await this.o.lost?.(run, run.at!); return this.drop(id); }
     const ends = terminalEnds(events).filter(e => isTheCommand(run.command, e.command));
     const ready = events.find(e => e.kind === "ready");
-    const gone = ready ? !await this.up(id, run, ready.pid) : this.now() - run.createdAt > READY_WITHIN_MS;
+    const gone = await this.gone(id, run, events);
     const end = ends.at(-1), last = events.at(-1);
     if (run.worked) {
       if (!gone && last?.kind === "end" && cacheAge(this.now(), last.at) < CLOSE_AFTER_MS) return;
@@ -293,12 +313,17 @@ export class TerminalRuns {
     if (await this.o.asked(run)) await this.o.still?.(run, start.at, out?.text ? await this.o.save!(run, { command: start.command, startedAt: start.at, endedAt: start.at, code: 0 }, { ...out, text: withoutSecrets(out.text) }).catch(() => null) : null);
     run.still = true; await this.save(id, run);
   }
-  /** Whether the tab's shell is still there: that process, not another one with its number. Compared once a worker, since a number is only given again after it ended. */
-  private async up(id: string, run: TerminalRun, pid: number): Promise<boolean> {
+  private async gone(id: string, run: TerminalRun, events: readonly TerminalEvent[], keep = true): Promise<boolean> {
+    const ready = events.find(e => e.kind === "ready");
+    return ready ? !await this.up(id, run, ready.pid, keep) : this.now() - run.createdAt > READY_WITHIN_MS;
+  }
+  /** Whether the tab's shell is still there: that process, not another one with its number. Compared once a worker, since a number is only given again after it ended. `keep`: remember what was found. */
+  private async up(id: string, run: TerminalRun, pid: number, keep = true): Promise<boolean> {
     if (!this.alive(pid)) return false;
     if (this.same.has(id)) return true;
     const born = await (this.o.born ?? bornAt)(pid);
     if (born && run.born && born !== run.born) return false;
+    if (!keep) return true;
     this.same.add(id); if (born && !run.born) { run.born = born; await this.save(id, run); }
     return true;
   }

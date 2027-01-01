@@ -13,14 +13,14 @@ import { stableMessageId, withDeadline } from "./delivery";
 import type { MessageQueue, Resolution } from "./message-queue";
 import { wordsOrImages, type ImageRef } from "../shared/images";
 import { deliveryOf, envelopeParts, type QueueItem, type QueueItemInput } from "../shared/queue";
-import { BackgroundAgents } from "./background-agents";
+import { BackgroundAgents, isRowless } from "./background-agents";
 import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
-import { AGENT_TREE_MAX, besideAlert, inboxParent, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
+import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, ownAlert, resolvedBy, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
-import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, doneOutlived, endedCardKinds, standingFlag, type StandingFact, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notDone, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
+import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutReasons, withoutRunState, FACT_REASONS, doneOutlived, endedCardKinds, standingFlag, type StandingFact, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notDone, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
 import { reviewersAskStands } from "../shared/attention";
 import { followUpObligations } from "../shared/follow-up";
@@ -246,6 +246,8 @@ export type AgentInfo = InboxAgent & {
   attentionTimestamp?: string | null; createdAt?: string | null;
   /** Paseo 0.16 background agent (a plugin's helper): its turns never raise rows. Absent on 0.15. */
   background?: boolean;
+  /** A background agent the lists carry all the same: the main agent of a followed background workspace. It can have a row. */
+  listed?: boolean;
   /** Ids of the permission prompts Paseo shows for this agent right now. Absent or null: unknown, so nothing is cleared. */
   pendingPermissionIds?: string[] | null;
   /** Paseo 0.16: live background work; `status` already reads "running" while it's above 0 (liveStatus). */
@@ -254,7 +256,7 @@ export type AgentInfo = InboxAgent & {
 export interface Directory {
   agents(): Promise<AgentInfo[]>;
   workspaces(): Promise<{ id: string; name: string }[]>;
-  /** Local daemon only. Null means absent. An unanswered lookup must reject. */
+  /** Local daemon only. Null means absent. An unanswered lookup must reject. "parent": the bounded lookup `root` uses. */
   agent(id: string, purpose?: "parent"): Promise<AgentInfo | null>;
   serverId?(): Promise<string | null>;
   /**
@@ -262,6 +264,8 @@ export interface Directory {
    * A map read, no request (invariant 276, status-never-waits-on-a-cache-ttl).
    */
   status?(id: string): string | null;
+  /** Whether it is a followed background workspace's main agent now, also before a read brings its row. No request. */
+  followsMain?(id: string): boolean;
   /** Recent timeline items, oldest first. */
   tail(id: string, limit: number): Promise<unknown[]>;
   /** A tail read off a turn: re-checks the agent is loaded with a fresh fetch first (never wakes one). */
@@ -350,6 +354,8 @@ export type InboxOptions = {
   settleMs?: number; settleStepMs?: number;
   /** The Overseer's agent id: it never counts in Needs you; list() returns its row apart (1.4.0-beta.0). */
   overseer?: () => Promise<string | null>;
+  /** Whether an ask's command still has an end to tell (TerminalRuns.pending). */
+  commandPending?: (workspaceId: string, command: string) => Promise<boolean>;
   /** Agents a live alert names (server/alerts.ts): their own paused inference steps aside (`besideAlert`, invariant 262). */
   alerted?: () => Promise<ReadonlySet<string>>;
   /** Smart Session's usage read (server/usage.ts): a quota stop's reset time (invariant 494). Absent: "reset time unknown". */
@@ -359,6 +365,8 @@ export type InboxOptions = {
   /** A full conversation (server/full-conversations.ts): whether Smart Session compacts this agent by itself, whether its provider can compact at all, and a look at the ones under way. */
   full?: { smart(provider: string): Promise<boolean>; canCompact(agentId: string, provider: string): Promise<boolean>; look(): Promise<void> };
 };
+/** A brief to append to its chat; `sealed`: only that it closed or reopened is news (Inbox.step). */
+type Append = { agentId: string; brief: Brief; sealed?: true };
 /** Decides the brief step for one event from the entry before and after it. */
 export type BriefDecider = (prev: Entry, next: Entry, at: string) => BriefEvent | null;
 /** Brief steps every inbox event implies: sign-off collapses, undo reopens, an answered prompt retires its slim brief. */
@@ -366,7 +374,9 @@ export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
   if (event.type === "sign_off") return { type: "sign_off", ...(event.dismissed ? { dismissed: true } : {}) };
   // Undoing a Later only moves the snooze back: the brief was never collapsed, so nothing reopens.
   if (event.type === "undo") return prev?.undo?.kind === "snooze" ? null : { type: "undo" };
-  if (event.type === "permission_resolved") return { type: "permission_resolved" };
+  // The card of a failure or pause from before the archive ends with its flag, as at any turn start.
+  if (event.type === "reopen") return event.outlived && prev?.goneAt ? { type: "turn_start" } : null;
+  if (event.type === "permission_resolved") return event.at && !prev?.needs?.reasons.some(resolvedBy(event)) ? null : { type: "permission_resolved" };
   // A Follow-up PR card closes with its fact: reviewers on its own, a review card once neither CI nor threads hold.
   if (event.type === "facts_live") {
     const kinds: BriefKind[] = endedCardKinds(prev?.brief, event.live, event.still);
@@ -383,7 +393,8 @@ export function pauseSource(p: GuardPause): { note: string | null; resetsAt: str
   const at = typeof p.anchorResetsAt === "string" && Number.isFinite(Date.parse(p.anchorResetsAt)) ? new Date(p.anchorResetsAt) : null;
   return { note, resetsAt: at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : null };
 }
-export type Root = { rootId: string; subagent: AgentInfo | null; delegated: boolean };
+/** `own`: a child of its workspace that reports for itself: it holds an alert of its own, or its parent is archived. */
+export type Root = { rootId: string; subagent: AgentInfo | null; delegated: boolean; own?: boolean };
 const DAY = 24 * 3_600_000;
 /** A cached directory snapshot younger than this answers a list without asking Paseo again. */
 /**
@@ -403,6 +414,18 @@ const DIRECTORY_MS = 20_000;
 const ANSWERS_HEARD_MAX = 20;
 /** What a turn asks, from its needs_you record. */
 const asIts = (r: NeedsYouRecord | null): Pick<TurnSources, "agent" | "askedAt" | "questionIds"> => ({ agent: r?.call ?? null, ...(r ? { askedAt: new Date(r.at).toISOString(), questionIds: r.questionIds ?? [] } : {}) });
+/** How many agents' parents are looked up at once. */
+const PARENTS_AT_ONCE = 8;
+/** How long one directory refresh starts parent lookups. The rest keep what the last refresh knew and are asked by the
+ * next one, so many parents that hang never use up DIRECTORY_MS on their own. */
+const PARENTS_MS = 5_000;
+async function eachAtOnce<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
+  const queue = items.values();
+  await Promise.all(Array.from({ length: PARENTS_AT_ONCE }, async () => { for (const item of queue) await work(item); }));
+}
+/** What a stopped turn left beside a flag: a quota stop, or an open card that only reports a failed or paused turn. Over
+ * once the agent runs again, also when its flag went before. */
+const stoppedTurnLeft = (e: Entry | undefined) => !!e?.quota || e?.brief?.state === "open" && ["error", "paused"].includes(e.brief.kind);
 const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
@@ -418,17 +441,19 @@ export class Inbox {
   private directoryRefresh: Promise<void> | null = null;
   /** How long the first list (no snapshot yet) waits for Paseo's directory before answering "still loading". */
   firstListMs = 300;
-  /** The list alone can omit a local parent. Confirm a possible foreign launch during refresh, never
-   * on the path that draws the rows. A local row always takes precedence over the host label. */
+  parentsMs = PARENTS_MS;
+  /** The list alone can omit a local parent. Look it up as `root` does, during refresh, never on the path that draws
+   * the rows. A local row always takes precedence over the host label. */
   private async directorySnapshot() {
     const [agents, workspaces] = await Promise.all([this.o.directory.agents(), this.o.directory.workspaces()]);
     const byId = new Map(agents.map(a => [a.id, a]));
     const parents = new Map<string, ReturnType<typeof inboxParent>>();
-    await Promise.all(agents.map(async a => {
-      if (!a.parentAgentId || a.archivedAt) return;
-      const parent = byId.get(a.parentAgentId);
-      parents.set(a.id, !parent && a.parentServerId ? (await this.lookupParent(a)).kind : inboxParent(a, parent));
-    }));
+    const until = performance.now() + this.parentsMs;
+    await eachAtOnce(agents.filter(a => a.parentAgentId && !a.archivedAt), async a => {
+      const parent = byId.get(a.parentAgentId!);
+      parents.set(a.id, parent && !isRowless(parent) ? inboxParent(a, parent)
+        : performance.now() < until ? (await this.lookupParent(a)).kind : this.cache?.parents.get(a.id) ?? "independent");
+    });
     return { agents, workspaces, parents };
   }
   /** One directory read at a time, capped so a silent daemon can't keep it in flight forever. */
@@ -465,7 +490,7 @@ export class Inbox {
   async apply(events: { agentId: string; event: InboxEvent; brief?: BriefDecider }[]): Promise<void> {
     if (!events.length) return;
     const at = this.iso();
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(state => {
       for (const { agentId, event, brief } of events) {
         const prev = peek(state.entries[agentId]) ?? newEntry(agentId);
@@ -479,7 +504,7 @@ export class Inbox {
   }
 
   /** One brief step on a stored entry, recording what to append and, for a new flagged brief, where it came from. */
-  private step(state: InboxState, agentId: string, event: BriefEvent, at: string, appends: { agentId: string; brief: Brief; unseen?: true }[]): void {
+  private step(state: InboxState, agentId: string, event: BriefEvent, at: string, appends: Append[]): void {
     const e = state.entries[agentId];
     if (!e || !this.o.briefs) return;
     if (event.type === "create" && e.goneAt) return;
@@ -499,20 +524,21 @@ export class Inbox {
       const beside = this.o.briefs.beside?.(agentId, result.brief) ?? [];
       if (beside.length) { const kept = { ...result.brief, beside }; result.appends = result.appends.map(b => b.id === kept.id ? kept : b); result.brief = kept; }
     }
-    // One that a later turn sealed closes without a new chat row; the notes the hook reads still hear it.
-    if (e.brief?.state === "open" && result.brief && result.brief.state !== "open" && result.brief.id === e.brief.id && !result.appends.length) appends.push({ agentId, brief: result.brief, unseen: true });
+    // A sealed card's chat row stays in its turn, but its close still ends the hooks' notes about it, and Undo brings
+    // its open ask back to them.
+    if (result.brief && !result.appends.length && (e.brief?.state === "open") !== (result.brief.state === "open")) appends.push({ agentId, brief: result.brief, sealed: true });
     e.brief = result.brief;
     for (const b of result.appends) appends.push({ agentId, brief: b });
     if (event.type === "create" && event.flagged) state.briefOrigins = [...state.briefOrigins, { at, origin: briefOrigin(event.content.source) }].slice(-BRIEF_ORIGINS_MAX);
   }
 
-  private async flush(appends: { agentId: string; brief: Brief; /** Closed with no chat row to update (sealed). */ unseen?: true }[]): Promise<void> {
-    for (const { agentId, brief, unseen } of appends) {
-      if (!unseen) await this.o.briefs?.sink(agentId, brief).catch(() => undefined);
+  private async flush(appends: Append[]): Promise<void> {
+    for (const { agentId, brief, sealed } of appends) {
+      if (!sealed) await this.o.briefs?.sink(agentId, brief).catch(() => undefined);
       // Invariant 280: a settled card leaves the turn-end note (a no-op unless one is kept for this agent).
       if (brief.state !== "open") await this.o.briefs?.replied?.(agentId, []).catch(() => undefined);
       await this.o.briefs?.asks?.(agentId, brief.state === "open" && cardHoldsRow(brief) ? brief.questionIds.length ? brief.questionIds : ["card"] : []).catch(() => undefined);
-      if (!unseen && brief.state !== "open" && brief.questionIds.length) await this.o.briefs?.settled?.(agentId, brief).catch(() => undefined);
+      if (!sealed && brief.state !== "open" && brief.questionIds.length) await this.o.briefs?.settled?.(agentId, brief).catch(() => undefined);
     }
   }
 
@@ -589,24 +615,74 @@ export class Inbox {
 
   /** How long one parent lookup may take. An unanswered one never says "delegated", so it silences nothing. */
   parentMs = 5_000;
+  /** Whom an agent reports to. A helper without a row (`isRowless`) passes its child on to the first agent above it that
+   * can have one in this workspace. With none, the child's alerts are its own and its routine finishes stay the helper's
+   * to read. The main agent of a followed background workspace has a row, so it takes its child's alerts as any parent.
+   * `parent` is undefined when Paseo gave no answer, null when there is none on this host. */
   private async lookupParent(agent: InboxAgent) {
-    const parent = agent.parentAgentId && agent.parentAgentId !== agent.id
-      ? await withDeadline(this.o.directory.agent(agent.parentAgentId, "parent"), this.parentMs, "Paseo didn't answer about the parent in time").catch(() => undefined) : undefined;
-    const local = parent === null && agent.parentServerId ? await this.o.directory.serverId?.().catch(() => null) : null;
-    return { parent, kind: inboxParent(agent, parent, local) };
+    let at = agent;
+    for (let depth = 0; depth < 8; depth++) {
+      const parent = at.parentAgentId && at.parentAgentId !== at.id
+        ? await withDeadline(this.o.directory.agent(at.parentAgentId, "parent"), this.parentMs, "Paseo didn't answer about the parent in time").catch(() => undefined) : null;
+      const local = parent === null && at.parentServerId ? await this.o.directory.serverId?.().catch(() => null) : null;
+      const kind = inboxParent(at, parent, local);
+      if (kind !== "subagent" || !parent || !isRowless(parent)) return { parent, kind: at !== agent && kind === "independent" ? "delegated" as const : kind };
+      at = parent;
+    }
+    return { parent: undefined, kind: "delegated" as const };
   }
 
-  /** Same-workspace children roll up to their parent. Other workspaces and other hosts delegate. */
+  /** Same-workspace children roll up to their live parent. Other workspaces and other hosts delegate. Changes
+   * nothing: only an alert opens an archived row again (`forAlert`). */
   async root(agent: InboxAgent): Promise<Root> {
     let current = agent;
     let subagent: AgentInfo | null = null;
     for (let depth = 0; depth < 8 && current.parentAgentId; depth++) {
       const { parent, kind } = await this.lookupParent(current);
-      if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated" };
-      if (!subagent) subagent = await this.o.directory.agent(agent.id).catch(() => null) ?? stub(agent);
+      if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated", own: !!parent?.archivedAt && parent.workspaceId === current.workspaceId };
+      if (holdsOwnAlert((await this.store.snapshot()).entries[current.id])) return { rootId: current.id, subagent, delegated: true, own: true };
+      if (!subagent) subagent = await this.o.directory.agent(agent.id, "parent").catch(() => null) ?? stub(agent);
       current = parent;
     }
     return { rootId: current.id, subagent, delegated: false };
+  }
+
+  /** What opens the root's archived row for a subagent's alert, applied with it: an archived row takes no flag, and an
+   * agent Paseo unarchived without a prompt had no turn start to open it. Nothing while Paseo has the root archived. */
+  private async forAlert(root: Root) { return root.subagent ? this.reopening(root.rootId, false, false, "parent") : []; }
+
+  /** A subagent's parent reports from here on: a finish left on its own entry (its parent resolved late, or its ask was
+   * answered since) goes, and an outlived failure's card or quota stop ends, as on any turn start, even when its flag went before.
+   * Decided again at the write: an archived entry keeps all it holds for its return, and an ask made since stays. */
+  private async clearLeftover(agentId: string): Promise<void> {
+    const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
+    const due = (e: Entry | undefined): e is Entry => !!e && !e.goneAt && !holdsOwnAlert(e)
+      && (finished(e) || stoppedTurnLeft(e));
+    if (!due((await this.store.snapshot()).entries[agentId])) return;
+    const at = this.iso();
+    const appends: Append[] = [];
+    await this.store.mutate(state => {
+      const prev = peek(state.entries[agentId]);
+      if (!due(prev)) return;
+      const next = reduce(prev, { type: "message", from: "automation" }, at);
+      if (finished(next)) { next.needs = withoutReasons(next.needs, ["finished"]); if (!next.needs) next.snooze = null; next.seq = prev.seq + 1; }
+      state.entries[agentId] = next;
+      this.step(state, agentId, { type: prev.brief?.source === "none" ? "moved_on" : "turn_start" }, at, appends);
+    });
+    await this.flush(appends);
+  }
+
+  /** Whether an agent's prompts may be `rootId`'s to show. Only an answer from Paseo about every parent says no. */
+  private async mayReportTo(agent: InboxAgent, rootId: string): Promise<boolean> {
+    let at = agent;
+    for (let depth = 0; depth < 8; depth++) {
+      if (at.id === rootId) return true;
+      const { parent, kind } = await this.lookupParent(at);
+      if (parent === undefined) return true;
+      if (!parent || kind !== "subagent") return false;
+      at = parent;
+    }
+    return true;
   }
 
   /** Paseo 0.16 background agents are another plugin's helpers: their turns never raise rows (background-agents.ts). */
@@ -624,22 +700,39 @@ export class Inbox {
    * provided it still describes this launch. */
   private async turnAgent(agent: InboxAgent): Promise<InboxAgent | null> {
     let current = agent;
+    // It may have been a helper before its workspace was followed.
+    if (this.o.directory.followsMain?.(agent.id)) this.backgroundAgents.forget([agent.id]);
     const background = await this.backgroundAgents.check(agent.id, async id => {
       const snapshot = await this.o.directory.agent(id);
       if (snapshot?.id === id && snapshot.workspaceId === agent.workspaceId &&
           (!agent.parentAgentId || snapshot.parentAgentId === agent.parentAgentId)) current = snapshot;
-      return snapshot;
+      // One with a row of its own (`isRowless`) is no helper here: what its child raised on that row ends with its turns.
+      return snapshot && !isRowless(snapshot) ? null : snapshot;
     });
     return background ? null : current;
   }
 
+  /** A helper's turn raises nothing. One that was a followed workspace's main agent may still hold a failure, a pause or
+   * a quota stop from then: this turn ends it, as any agent's does, so it isn't back once the workspace is followed again. */
+  private async helperStarted(agentId: string): Promise<void> {
+    const e = (await this.store.snapshot()).entries[agentId];
+    if (e?.needs || stoppedTurnLeft(e)) await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
+  }
+
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
+    const startedAt = this.iso();
     if (!await this.on()) { this.live.add(agent.id); return; }
     const current = await this.turnAgent(agent);
-    if (!current) return;
+    if (!current) return this.helperStarted(agent.id);
     this.live.add(agent.id);
-    const root = await this.root(current);
-    if (root.subagent) return;
+    let root = await this.root(current);
+    if (root.subagent) {
+      // Its archived row reopens first (below): a failure or pause from before the archive is over, and an ask the row
+      // still holds makes it its own root again.
+      const back = await this.reopening(agent.id, true, true);
+      if (back.length) { await this.apply(back); root = await this.root(current); }
+      if (root.subagent) return this.clearLeftover(agent.id);
+    }
     const at = this.now();
     this.turns.set(agent.id, { turnId: turnId ?? null, at });
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
@@ -661,7 +754,11 @@ export class Inbox {
     if (answers) this.turns.set(agent.id, { turnId: turnId ?? null, at, asked: true });
     const brief: BriefEvent = answers ? { type: "message", text: words } : { type: "turn_start" };
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
-    await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
+    // A child that reports for itself clears only what was there before: its turn may have failed already, and its
+    // parent would have kept that. An agent with a row of its own clears it all, as ever.
+    // Not for every agent: the end of the turn before can be written during this start, and its failure would then stay.
+    const since = root.own ? startedAt : undefined, newer = (b: Brief | null | undefined) => !!since && !!b && b.at >= since;
+    await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation", since }, brief: prev => newer(prev.brief) ? null : brief }]);
     // heard-words-allow-nothing: it picks nothing, and the agent isn't asked to record it.
     const heard = marked && !spoken;
     // A pick settles its question only from a message that is theirs (only-their-message-counts); the flags here keep `classify`.
@@ -677,7 +774,7 @@ export class Inbox {
       // recordReply takes it by (cardHoldsRow). The fallback card ("It didn't say what it needs from you") asks nothing
       // (invariant 21), so a message after it notes nothing to record (no-record-answer-loop, invariant 432).
       const asks = cardHoldsRow(b);
-      if (b) await this.o.briefs.replied(root.rootId, !asks ? [] : b.questionIds.length ? b.questionIds : ["card"]).catch(() => undefined);
+      if (b && !newer(b)) await this.o.briefs.replied(root.rootId, !asks ? [] : b.questionIds.length ? b.questionIds : ["card"]).catch(() => undefined);
     }
   }
 
@@ -706,24 +803,27 @@ export class Inbox {
     this.live.delete(agent.id);
     if (!await this.on()) return;
     const current = await this.turnAgent(agent);
-    if (!current) return;
-    const root = await this.root(current);
+    if (!current) { this.turns.delete(agent.id); return; } // it was followed when it started
     // A turn whose start this worker missed (a reload) still reopens the row, once Paseo shows the agent unarchived:
     // a turn the archive itself ended leaves it archived.
-    if (!root.subagent) await this.apply(await this.reopening(root.rootId, false));
+    await this.apply(await this.reopening(agent.id, false, true));
+    const root = await this.root(current);
     // a-stopped-prompt-is-not-a-failed-turn: the error is about an earlier message, and this agent's turn goes on. No
     // flag, no card and no "Earlier ask" line; a message that never ran has its own row (server/stopped-prompts.ts).
     if (endsOnStoppedPrompt(outcome)) {
-      if (root.subagent) return;
       this.turns.delete(agent.id);
+      if (root.subagent) return;
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "canceled", guard: null, detail: "" } }]);
       return;
     }
     if (root.subagent) {
+      this.turns.delete(agent.id); // its start may have been its own row's
+      await this.clearLeftover(agent.id); // its start may have been missed
       // Subagent finishes are covered by the parent's own turn end; failures surface on the parent's brief.
       if (outcome.kind === "failed") {
         const message = `Subagent ${root.subagent.title ?? ""}: ${outcome.error.message}`.replace("Subagent : ", "A subagent: ");
-        await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "failed", detail: one(message) }, brief: await this.creator(root.rootId, turnId, `:sub:${agent.id}`, "error", { error: { message } }) }]);
+        const brief = await this.creator(root.rootId, turnId, `:sub:${agent.id}`, "error", { error: { message } });
+        await this.apply([...await this.forAlert(root), { agentId: root.rootId, event: { type: "turn_end", outcome: "failed", detail: one(message) }, brief }]);
       }
       return;
     }
@@ -758,9 +858,11 @@ export class Inbox {
       const status = await this.settledStatus(agent.id);
       const quiet = finishIsQuiet(stated.agent?.kind ?? null, status);
       // The ask replaces the reply's last line as the reason's detail (§4); the fallback keeps the old detail.
-      const standing = !stated.agent && !changingTurn(items);
-      const brief = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, standing);
-      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
+      const moved = !stated.agent && changingTurn(items), commandPending = root.delegated && await this.commandPending(root.rootId);
+      const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, !stated.agent && !moved);
+      const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
+      const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && (prev.brief?.source === "none" || briefAsks(prev.brief, prev) && prev.brief.source === "agent") ? { type: "moved_on" } : null);
+      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, commandPending, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
     } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
       // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
       // flag and no error brief, so Needs you and Catch up skip it; the row waits under Waiting on others.
@@ -785,6 +887,12 @@ export class Inbox {
     }
   }
 
+  /** Whether its open card's command has an end to tell. */
+  private async commandPending(agentId: string): Promise<boolean> {
+    const b = (await this.store.snapshot()).entries[agentId]?.brief;
+    return b?.state === "open" && !!b.command && !!b.workspaceId && !!await this.o.commandPending?.(b.workspaceId, b.command).catch(() => false);
+  }
+
   /**
    * Before a turn's end writes its card (invariant 292), by order and not by speed: the end's other reader records the
    * same picks in its own time. One that came after the card left the row's snooze and old flag, or found its question
@@ -806,10 +914,11 @@ export class Inbox {
           const turn = this.turns.get(root.rootId) ?? this.turns.get(agent.id);
           const stated = await this.sources(root.rootId, turn?.at ?? null, turn?.turnId ?? null);
           const brief = await this.creator(root.rootId, turn?.turnId ?? null, `:permission:${request.id}`, "permission", { ...stated, permission: { title: question, subagent: root.subagent ? { id: agent.id, title: root.subagent.title } : null } });
+          const opens = await this.forAlert(root);
           // Answered while the brief was being built: its resolve already ran against an unflagged entry, so flagging now would stick.
           if (this.resolved.has(key)) return;
-          this.pending.add(root.rootId);
-          await this.apply([{ agentId: root.rootId, event: { type: "permission", requestId: request.id, detail: root.subagent ? `Subagent asks · ${question}` : question }, brief }]);
+          this.pending.set(key, { on: root.rootId });
+          await this.apply([...opens, { agentId: root.rootId, event: { type: "permission", requestId: request.id, detail: root.subagent ? `Subagent asks · ${question}` : question }, brief }]);
         })().catch(() => undefined).finally(resolve);
       }, this.o.graceMs ?? 3_000) });
     });
@@ -820,15 +929,37 @@ export class Inbox {
     this.resolved.add(key);
     const pending = this.grace.get(key);
     if (pending) { clearTimeout(pending.timer); this.grace.delete(key); pending.done(); return; }
-    const root = await this.root(agent);
-    this.pending.delete(root.rootId);
-    await this.apply([{ agentId: root.rootId, event: { type: "permission_resolved", requestId } }]);
+    // The root now may not be the entry it was recorded on, which only this worker remembers. After a restart the root
+    // is the best guess (an agent that holds its own prompt is its own root); reconcilePermissions clears any other.
+    const asked = this.pending.get(key);
+    const on = asked?.on ?? (await this.root(agent)).rootId;
+    if (asked) this.pending.delete(key);
+    // Another prompt with the same id is on that entry too: its flag stays until that one is over (reconcilePermissions).
+    if ([...this.pending].some(([other, { on: at }]) => at === on && other.slice(other.indexOf(":") + 1) === requestId)) return;
+    await this.clearPermissions([{ agentId: on, requestId }]);
+  }
+  private async clearPermissions(answered: { agentId: string; requestId: string; at?: string }[]): Promise<void> {
+    const asked = [...this.pending];
+    await this.apply(answered.map(({ agentId, requestId, at }) => ({ agentId, event: { type: "permission_resolved", requestId, ...(at ? { at } : {}) } })));
+    const { entries } = await this.store.snapshot();
+    // Asked again since: the new prompt is still open.
+    const over = answered.filter(({ agentId, requestId }) => !entries[agentId]?.needs?.reasons.some(resolvedBy({ requestId })));
+    for (const { agentId, requestId } of over) for (const [key, was] of asked) if (was.on === agentId && key.slice(key.indexOf(":") + 1) === requestId && this.pending.get(key) === was) this.pending.delete(key);
   }
 
   /**
    * A permission row whose prompt Paseo no longer shows is cleared, for resolves the hook never delivered (a mode change,
    * a provider that answers on its own, a worker restart). Reads only the daemon's agent list, never a timeline, and only
-   * when a permission row has been up past the settle time. An agent whose pending prompts are unknown keeps its row.
+   * when a permission row has been up past the settle time. The list keeps an archived agent until its next full read.
+   *
+   * | Row's agent             | Who asked     | The row |
+   * | archived, or not listed | any           | is left alone, and nobody is asked about |
+   * | live                    | known         | holds while one of them may still ask (`stillAsks`) |
+   * | live                    | not known (*) | holds while a live agent of its workspace that may report to it shows the prompt, or has unknown prompts |
+   * | live                    | both          | holds while either does; unknown prompts of an agent not known to have asked don't count |
+   *
+   * `stillAsks`: archived or gone, no; else its prompts say, and unknown prompts, no answer, or asked since the list was read are a yes.
+   * (*) "import", or a request from before a restart: `pending` is in memory only.
    */
   async reconcilePermissions(): Promise<void> {
     const now = this.now();
@@ -836,35 +967,54 @@ export class Inbox {
     const state = await this.store.snapshot();
     const open = Object.entries(state.entries).flatMap(([rootId, e]) => (e.needs?.reasons ?? [])
       .filter(r => r.reason === "permission" && now - Date.parse(r.at) >= settle)
-      .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, "") })));
-    if (!open.length) return;
+      .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, ""), at: r.at })));
+    // Every prompt this worker saw asked, of an agent named in its key. A flag cleared another way (the developer's
+    // message, a sign-off) leaves its prompt remembered: forgotten here once Paseo no longer shows it.
+    const prompts = () => [...this.pending].map(([key, asked]) => ({ key, asked, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }));
+    const unflagged = prompts().filter(({ asked, requestId }) => !state.entries[asked.on]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
+    if (!open.length && !unflagged.length) return;
+    const before = new Set(this.pending.values());
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
-    const rootOf = (a: AgentInfo) => {
-      for (let i = 0; i < 8 && a.parentAgentId; i++) {
-        const parent = byId.get(a.parentAgentId);
-        if (!parent || inboxParent(a, parent) !== "subagent") break;
-        a = parent;
-      }
-      return a.id;
+    const rows = open.filter(o => { const a = byId.get(o.rootId); return !!a && !a.archivedAt; });
+    // An asker the list lacks (a helper) is asked about itself: once a pass however many prompts it has, and not again
+    // within the settle time.
+    const askedOf = prompts().filter(p => !byId.has(p.agentId) && cacheAge(now, p.asked.lookedAt ?? -Infinity) >= settle
+      && (unflagged.some(u => u.key === p.key) || rows.some(o => o.rootId === p.asked.on && o.requestId === p.requestId)));
+    const unlisted = new Map<string, AgentInfo | null | undefined>();
+    await eachAtOnce([...new Set(askedOf.map(p => p.agentId))], async id => {
+      unlisted.set(id, await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about an agent's prompt in time").catch(() => undefined));
+    });
+    for (const { asked } of askedOf) asked.lookedAt = now;
+    /** Whether an asker may still show its prompt, wherever it is now. Not asked, no answer, or prompts unknown, is no
+     * "answered", and a list from before the prompt says nothing about it. */
+    const stillAsks = ({ agentId, requestId, asked }: ReturnType<typeof prompts>[number]) => {
+      const a = byId.get(agentId) ?? unlisted.get(agentId);
+      return !before.has(asked) || a === undefined || !!a && !a.archivedAt && (a.pendingPermissionIds?.includes(requestId) ?? true);
     };
-    const events: { agentId: string; event: InboxEvent }[] = [];
-    for (const { rootId, requestId } of open) {
-      if (!byId.has(rootId)) continue;
-      const family = agents.filter(a => rootOf(a) === rootId);
-      if (family.some(a => !Array.isArray(a.pendingPermissionIds))) continue;
-      const showing = family.flatMap(a => a.pendingPermissionIds!);
+    // One that is over no longer counts, also while another with its id holds their row. Not one asked again since.
+    const forget = (asked: ReturnType<typeof prompts>) => { for (const p of asked) if (this.pending.get(p.key) === p.asked && !stillAsks(p)) this.pending.delete(p.key); };
+    forget(unflagged);
+    const answered: { agentId: string; requestId: string; at: string }[] = [];
+    for (const { rootId, requestId, at } of rows) {
+      const askers = prompts().filter(p => p.asked.on === rootId && p.requestId === requestId);
+      let held = askers.some(stillAsks);
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
-      if (requestId === "import" ? showing.length : showing.includes(requestId)) continue;
-      events.push({ agentId: rootId, event: { type: "permission_resolved", requestId } });
-      if (!showing.length) this.pending.delete(rootId);
+      // Someone else may have asked under this id before a restart, so an agent that shows it counts beside the known askers.
+      const shows = ({ pendingPermissionIds: ids }: AgentInfo) => ids ? requestId === "import" ? ids.length > 0 : ids.includes(requestId) : !askers.length;
+      if (!held) await eachAtOnce(agents.filter(a => !a.archivedAt && a.workspaceId === byId.get(rootId)!.workspaceId && shows(a)), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
+      forget(askers);
+      if (held) continue;
+      answered.push({ agentId: rootId, requestId, at });
     }
-    await this.apply(events);
+    if (answered.length) await this.clearPermissions(answered);
   }
 
+  /** Each open prompt (`agent:request`) and the entry it was recorded on: a new object each time it is asked. Request ids
+   * can repeat across agents. `lookedAt`: when Paseo was last asked about an asker the list lacks. */
+  private pending = new Map<string, { on: string; lookedAt?: number }>();
   /** Root agents with a permission prompt showing, for the Stop-hook nudge to skip (R2). */
-  private pending = new Set<string>();
-  pendingPermissions(): string[] { return [...this.pending]; }
+  pendingPermissions(): string[] { return [...new Set([...this.pending.values()].map(p => p.on))]; }
 
   /** Stop pending grace timers when the worker stops. Answers in flight belong to the message queue, which stops itself. */
   stop(): void { this.stopped = true; for (const { timer, done } of this.grace.values()) { clearTimeout(timer); done(); } this.grace.clear(); }
@@ -875,25 +1025,28 @@ export class Inbox {
     if (!wasLive || !await this.on()) return;
     const root = await this.root(agent);
     const detail = root.subagent ? "Subagent closed during a turn" : "Closed during a turn";
-    await this.apply([{ agentId: root.rootId, event: { type: "crash", detail }, brief: await this.creator(root.rootId, null, ":closed", "error", { error: { message: detail } }) }]);
+    const brief = await this.creator(root.rootId, null, ":closed", "error", { error: { message: detail } });
+    await this.apply([...await this.forAlert(root), { agentId: root.rootId, event: { type: "crash", detail }, brief }]);
   }
 
   /**
    * The reopen event for an archived (gone) row whose agent is live again; nothing for a row that isn't gone. `live`:
    * the caller knows the agent runs (a turn start, its own tool call), else Paseo's snapshot decides. Invariant 111.
+   * `outlived`: a turn runs whose start this worker missed, so a failure or pause from before the archive is over.
    */
-  private async reopening(agentId: string, live: boolean): Promise<{ agentId: string; event: InboxEvent }[]> {
+  private async reopening(agentId: string, live: boolean, outlived = false, purpose?: "parent"): Promise<{ agentId: string; event: InboxEvent }[]> {
     if (!(await this.store.snapshot()).entries[agentId]?.goneAt) return [];
     if (!live) {
-      const agent = await this.o.directory.agent(agentId).catch(() => null);
+      // Read after the row: an archive reaches the directory first, then the row.
+      const agent = await this.o.directory.agent(agentId, purpose).catch(() => null);
       if (!agent || agent.archivedAt) return [];
     }
-    return [{ agentId, event: { type: "reopen" } }];
+    return [{ agentId, event: { type: "reopen", outlived } }];
   }
 
-  /** The agent asked something (needs_you): it is running, so its archived row reopens and the ask shows. */
-  async reopen(agentId: string): Promise<boolean> {
-    const events = await this.reopening(agentId, true);
+  /** An unarchived agent's archived row reopens. `runs`: it called a tool (needs_you), so a turn of its own runs. */
+  async reopen(agentId: string, runs = false): Promise<boolean> {
+    const events = await this.reopening(agentId, true, runs);
     await this.apply(events);
     return events.length > 0;
   }
@@ -918,7 +1071,7 @@ export class Inbox {
     // moved (2026-11-14: half the turns called this, and every call changed nothing).
     const due = Object.entries(snap.entries).filter(([, e]) => e?.brief?.state === "open" && e.brief.questionIds.length && e.brief.workspaceId && eventFor(e.brief));
     if (!due.length) return;
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(state => {
       for (const [agentId] of due) {
         const event = eventFor(state.entries[agentId]?.brief);
@@ -1028,7 +1181,7 @@ export class Inbox {
     if (byline) text = `${text}\n${byline}`;
     // The click is the developer's (or that agent's) message from now on, whatever the send's timing.
     await this.noteDelivery(agentId, messageId, ledgerBy(actor));
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     const at = this.iso();
     // Compact and continue: nothing is sent as the answer; server/full-conversations.ts sends /compact and what was refused.
     const compacts = input.move === "retry" && b.full?.canCompact && this.o.full ? b.mono ?? "" : null;
@@ -1141,12 +1294,13 @@ export class Inbox {
     const pauses = await this.o.guard().catch(() => null);
     this.waiting = new Map((pauses ?? []).filter(p => p.phase === "waiting" && p.anchorResetsAt).map(p => [p.agentId, p.anchorResetsAt!]));
     if (!pauses || !await this.on()) return;
-    const events: { agentId: string; event: InboxEvent; brief?: BriefDecider }[] = [];
-    for (const p of pauses.filter(p => p.phase === "attention" && !p.dismissed)) {
+    // Flagged once, on whichever entry was its root then: a parent that resolves later never raises it again.
+    const flagged = Object.values((await this.store.snapshot()).entries);
+    for (const p of pauses.filter(p => p.phase === "attention" && !p.dismissed && !flagged.some(e => e.seenKeys.includes(`paused:${p.id}`)))) {
       const root = await this.root((await this.o.directory.agent(p.agentId).catch(() => null)) ?? { id: p.agentId, workspaceId: null });
-      events.push({ agentId: root.rootId, event: { type: "paused", pauseId: p.id, detail: one(p.note ?? "Paused at the usage limit") }, brief: await this.creator(root.rootId, p.turnId ?? null, `:paused:${p.id}`, "paused", { paused: pauseSource(p) }) });
+      const brief = await this.creator(root.rootId, p.turnId ?? null, `:paused:${p.id}`, "paused", { paused: pauseSource(p) });
+      await this.apply([...await this.forAlert(root), { agentId: root.rootId, event: { type: "paused", pauseId: p.id, detail: one(p.note ?? "Paused at the usage limit") }, brief }]);
     }
-    await this.apply(events);
   }
 
   /** `pr-linked-asks-expire`: an agent's open Review or Action whose linked PRs have all merged or closed stops asking. */
@@ -1291,12 +1445,11 @@ export class Inbox {
   async start(): Promise<void> {
     if (!await this.on()) return;
     const agents = await this.o.directory.agents();
-    const roots: { agent: AgentInfo; root: Root }[] = [];
     // §2.5: archived agents are gone and closed ones without a flag stay hidden, so neither is imported.
-    for (const agent of agents.filter(a => !a.archivedAt && a.status !== "closed")) {
-      const root = await this.root(agent);
-      if (!root.subagent && root.rootId === agent.id) roots.push({ agent, root });
-    }
+    const open = agents.filter(a => !a.archivedAt && a.status !== "closed");
+    const found = new Map<string, Root>();
+    await eachAtOnce(open, async agent => { found.set(agent.id, await this.root(agent)); });
+    const roots = open.map(agent => ({ agent, root: found.get(agent.id)! })).filter(({ agent, root }) => !root.subagent && root.rootId === agent.id);
     const now = this.now();
     const at = this.iso();
     const cards = new Map<string, StartupCard>();
@@ -1316,7 +1469,7 @@ export class Inbox {
       const card = stated.agent && stated.agent.kind !== "done" ? await this.startupCard(agent.id, stated, at) : null;
       if (card) { asks.add(agent.id); cards.set(agent.id, card); }
     }
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(state => {
       const addCard = (agentId: string) => {
         const card = cards.get(agentId); const e = state.entries[agentId];
@@ -1380,7 +1533,7 @@ export class Inbox {
     const at = this.iso(); const now = this.now();
     const results: { agentId: string; ok: boolean; cameBack: boolean }[] = [];
     const cleared: string[] = [];
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(state => {
       const each = (event: (id: string) => InboxEvent) => {
         for (const agentId of input.agentIds ?? []) {
@@ -1454,7 +1607,7 @@ export class Inbox {
     const b = (await this.store.snapshot()).entries[agentId]?.brief;
     if (!b || !cardHoldsRow(b)) throw new Error("You have no open card to record an answer on. record_answer with id \"card\" settles your own open needs_you card after the developer answered it in chat.");
     if (b.questionIds.length) throw new Error(`Your card asks ${b.questionIds.join(", ")}: call record_answer with that question's id instead.`);
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     const at = this.iso();
     await this.store.mutate(s => {
       this.step(s, agentId, { type: "reply" }, at, appends);
@@ -1498,7 +1651,7 @@ export class Inbox {
       if (!b || b.state === "open" || !b.questionIds.length || !b.outcomeAt || this.now() - Date.parse(b.outcomeAt) > 7 * 86_400_000) continue;
       if (shouldReopen(b, await openQuestions(agentId, b.questionIds).catch(() => new Set<string>()))) due.push(agentId);
     }
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     if (due.length) await this.store.mutate(s => {
       for (const agentId of due) {
         const b = s.entries[agentId]?.brief;
@@ -1523,7 +1676,7 @@ export class Inbox {
     const fold = (agentId: string, b: Brief | null | undefined) => { const qs = b ? questionsOf(agentId, b.workspaceId ?? null) : undefined; return b && qs ? foldPointerBrief(wholeBrief(b), qs) : null; };
     const due = Object.entries(snap.entries).filter(([agentId, e]) => fold(agentId, e?.brief));
     if (!due.length) return [];
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(s => {
       for (const [agentId] of due) {
         const folded = fold(agentId, s.entries[agentId]?.brief);
@@ -1587,7 +1740,7 @@ export class Inbox {
   async showsCard(agentId: string): Promise<boolean> {
     if (!this.o.full || !await this.on()) return false;
     const agent = await this.o.directory.agent(agentId);
-    if (!agent || agent.archivedAt || await this.backgroundAgents.check(agentId, id => this.o.directory.agent(id))) return false;
+    if (!agent || agent.archivedAt || isRowless(agent)) return false;
     return !(await this.root(agent)).subagent;
   }
   /** The agents whose conversation is being compacted now, from the saved entries. */
@@ -1657,12 +1810,13 @@ export class Inbox {
     if (!this.cache) throw new Error("Paseo's agent list is still loading");
     const { agents, workspaces, parents } = this.cache;
     const names = new Map(workspaces.map(w => [w.id, w.name]));
-    const roots = new Map<string, { agent: AgentInfo; delegatedFrom: string | null }>();
+    const roots = new Map<string, { agent: AgentInfo; delegatedFrom: string | null; e: Entry | undefined }>();
     for (const a of agents) {
       if (a.archivedAt) continue;
       const kind = parents.get(a.id);
-      if (kind === "subagent") continue;
-      roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: kind === "delegated" ? a.parentAgentId : null });
+      const e = state.entries[a.id];
+      if (kind === "subagent" && !holdsOwnAlert(e)) continue;
+      roots.set(a.id, { agent: this.withLiveStatus(a), e: kind === "subagent" && e ? ownAlert(e) : e, delegatedFrom: kind === "independent" || !kind ? null : a.parentAgentId });
     }
     const rootsPer = new Map<string, number>();
     for (const { agent } of roots.values()) if (agent.workspaceId) rootsPer.set(agent.workspaceId, (rootsPer.get(agent.workspaceId) ?? 0) + 1);
@@ -1705,8 +1859,7 @@ export class Inbox {
     };
     const rows: InboxRow[] = [];
     let overseer: InboxRow | null = null;
-    for (const { agent, delegatedFrom } of roots.values()) {
-      const e = state.entries[agent.id];
+    for (const { agent, delegatedFrom, e } of roots.values()) {
       // The Overseer stands apart: its own pinned row, never in Needs you or its counts.
       if (agent.id === overseerId) { overseer = row(agent, delegatedFrom, e); continue; }
       if (e?.goneAt) continue;
