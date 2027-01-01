@@ -292,6 +292,18 @@ test("a yes with a condition, or with another answer behind it, starts nothing, 
   assert.deepEqual(startApproval("sure, but not ACME-14", TWO)?.keys, ["ACME-12"]);
 });
 
+test("typed on a question: a request with a condition waits, and an instruction about here or a new workspace by name doesn't stop it", () => {
+  const starts = (title: string, typed: string, other = false) => !!startAsk([{ message: answerMessage({ id: "Q1", title, options: other ? [{ letter: "A", label: "Later" }] : [] } as never, other ? "other" : typed, other ? typed : undefined), proposal: "" }]);
+  const ONE = "Should I start a new workspace for ACME-12?", NEXT = "What next for ACME-12?";
+  for (const m of ["yes, start a new workspace for ACME-12 once the checks pass", "start a new workspace for ACME-12, after the release", "Start a new workspace for ACME-12 tomorrow", "start a new workspace for ACME-12 once the checks pass, and use the small fixture"]) for (const q of [ONE, NEXT]) assert.equal(starts(q, m), false, m);
+  for (const m of ["yes, start a new workspace for ACME-12", "start a new workspace for ACME-12 before the release", "start a new workspace for ACME-12, and once the checks pass merge it", "start a new workspace for ACME-12, then merge it once the checks pass", "start a new workspace for ACME-12. When it's done, tell me", "go ahead with ACME-12 in a new workspace"]) for (const q of [ONE, NEXT]) assert.equal(starts(q, m), true, `${q} ${m}`);
+  for (const other of [false, true]) {
+    for (const m of ["yes, and continue here with the review", "yes, and send it here"]) assert.equal(starts(ONE, m, other), true, m);
+    for (const m of ["yes, continue here", "yes, but do it here", "yes, in this workspace", "no new workspace", "do it here"]) assert.equal(starts(ONE, m, other), false, m);
+  }
+  assert.equal(starts(NEXT, "yes"), false, "a bare yes to something else");
+});
+
 test("a request put off in the same message takes back an earlier one too", () => {
   const asked = { message: "Start a new workspace for the parser", proposal: "" };
   assert.equal(startAsk([{ message: "Start a separate workspace for this but not yet", proposal: "" }, asked]), null);

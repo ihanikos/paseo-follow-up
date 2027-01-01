@@ -305,10 +305,10 @@ export class TheirWord {
    * can't be read back that far may hold one, so it counts as a no; one that can't be read at all throws.
    */
   async saidNo(caller: string, targets: readonly Target[], since: ReadonlyMap<string, number>, as: Pick<WordAs, "own" | "ended" | "family">): Promise<string[]> {
-    const known = { ...await this.d.known(), own: as.own ?? [], ended: as.ended ?? [] }, oldest = Math.min(...since.values());
+    const known = { ...await this.d.known(), own: as.own ?? [], ended: as.ended ?? [] }, oldest = Math.min(...since.values()), from = (t: Target) => since.get(t.key.toLowerCase()) ?? -Infinity;
     for (const limit of [...TAILS, FAR]) {
       const { said, cut } = await this.messages(caller, limit, as.family ?? [], false);
-      if ([...cut.values()].every(from => from <= oldest)) return targets.filter(t => saidNoSince(said, t, since.get(t.key.toLowerCase()) ?? -Infinity, known)).map(t => t.key.toLowerCase());
+      if (limit === FAR || [...cut.values()].every(at => at <= oldest)) return targets.filter(t => [...cut.values()].some(at => at > from(t)) || saidNoSince(said, t, from(t), known)).map(t => t.key.toLowerCase());
     }
     return targets.map(t => t.key.toLowerCase());
   }

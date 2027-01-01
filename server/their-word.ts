@@ -432,8 +432,10 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       const names = hits.includes(true) || (!!order?.stack && !!top && about.some(r => is(r, top, known, e.said.before) === true));
       if (!names && hits.includes(null)) { why = target.kind === "workspace" ? "Several workspaces have this name." : "Several repositories may have this number."; continue; }
       if (!names && (about.length || (order && !order.points) || !pointsAt(e, act, knownTo(e.said)))) continue;
-      if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
-      if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
+      // A bare yes is to what the question offers, its reason too when it gives one.
+      const offer = act.verb === "close" && !order ? offered(e.said, e.said.before, act.verb, known) : null, close = order ?? (offer?.reason ? offer : null);
+      if (act.verb === "close" && close && (act.reason ?? "completed") !== (close.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
+      if (act.reason === "duplicate" && act.of !== undefined && close && close.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
       // "Answer the comments" to the agent that works on them asks for its words. Any other text is theirs only once they saw it.
       if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (known.own && act.verb === "reply" ? [] : act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
       const told = its.names ? (order ?? offered(e.said, e.said.before, act.verb, known))?.names ?? [] : [];

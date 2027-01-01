@@ -47,6 +47,15 @@ test("when it's ready is not now, and now is not when it's ready", () => {
   assert.deepEqual(by(say("merge #12"), ready), [null]);
 });
 
+test("a yes to closing it for a reason is one for that reason", () => {
+  const close = (reason?: Act["reason"], of?: number): Act => ({ verb: "close", targets: [pr(12)], ...(reason ? { reason } : {}), ...(of ? { of } : {}) }), card = (before: string): Said[] => [{ id: "m1", text: "yes", before, card: true } as Said];
+  const PLANNED = "Close acme/app#12 as not planned?", TWICE = `${PLANNED}\nShall I close acme/app#12 as not planned?`, DUP = "Close acme/app#12 as a duplicate of #14?";
+  for (const said of [say("yes", PLANNED), card(TWICE)]) assert.deepEqual([close("not_planned"), close("completed"), close()].map(a => by(said, a)), [["m1"], [null], [null]]);
+  for (const said of [say("yes", DUP), card(`${DUP}\n${DUP.replace("Close", "Shall I close")}`)]) assert.deepEqual([close("duplicate", 14), close("duplicate", 13), close("completed")].map(a => by(said, a)), [[null], [null], [null]], "two are named, so it takes their own words");
+  assert.deepEqual(by(say("yes", "Close acme/app#12?"), close()), ["m1"]);
+  assert.deepEqual(by(say("yes", "Close acme/app#12?"), close("not_planned")), ["m1"], "the question gave none");
+});
+
 test("it, them or a yes counts only when the Assistant's last message named exactly that", () => {
   assert.deepEqual(by(say("merge it", "acme/app#12 is green."), merge(12)), ["m1"]);
   assert.deepEqual(by(say("yes", "acme/app#12 is green. Merge it?"), merge(12)), ["m1"]);

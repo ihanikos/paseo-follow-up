@@ -482,6 +482,11 @@ const CONDITION = /* @__PURE__ */ (() => new RegExp(String.raw`^${AND}(?:${[
 const GOES_ON = /^(?:(?:(?:and|but) )?(?:use|with)\b|otherwise\b|(?:thanks|thank you|please|ok(?:ay)?)$|(?:then |you can |please )*(?:start|begin|go ahead|go for it|do it)(?: (?:it|this|that))?$)/;
 /** Whether the part at `n` of a sentence puts a condition on the start. */
 const conditional = (said: readonly string[], n: number) => CONDITION.test(said[n]!.replace(YES_HEAD, "")) && (n + 1 >= said.length || GOES_ON.test(said[n + 1]!));
+/** The same in a whole request for a new workspace: "start a new workspace for ACME-12 once the checks pass". */
+const waits = (message: string) => message.toLowerCase().split(/(?<=[.!?])\s+|\n+/).some(text => {
+  const said = text.split(/[,;(\u2013\u2014]+|\s-\s|\s(?=but\s)/).map(p => p.replace(/[.!)]+$/, "").trim()).filter(Boolean);
+  return said.some((p, n) => (n + 1 >= said.length || GOES_ON.test(said[n + 1]!)) && [0, ...[...p.matchAll(/(?<!\b(?:before|by|until|till|from|for)) (?=(?:if|once|when|as soon as|unless|provided|assuming|after|not (?:until|till|before)|later|tomorrow|tonight|next week)\b)/g)].map(m => m.index + 1)].some(at => CONDITION.test(p.slice(at)) && (!at || asksForNewWorkspace(p.slice(0, at).replace(OPENER, "").trim()))));
+});
 /** "All set", "go with the old one", "go to the docs first": opens like a yes and is another answer. "Go with ACME-12" is a yes. */
 const OTHER_YES = /^(?:all (?:set|done|clear)\b|go (?:to|back|over|through(?! with)|without|with (?!(?:it|this|that|these|those|them|both|all|your|a new|the (?:new|recommended))\b))\b)/;
 /** One word that names an issue or a pull request, as typed or in lower case. */
@@ -493,7 +498,7 @@ const DROPS = /^(?:(?:and|but|just|please|so|then|actually|oh)\s+)*(?:(?:leave|s
 const PART_STAYS = /* @__PURE__ */ (() => {
   const old = "(?:this|your|the (?:same|current|existing|old))", end = String.raw`(?: (?:instead|please|for now|now|then))*$`;
   return new RegExp([
-    String.raw`(?:(?:do|start|run|handle|fix|finish|keep|leave|make) (?:it|this|that|them) |(?:stay|continue|carry on|keep (?:going|working)|work) )?(?:right )?(?:(?:in )?here|in ${old} (?:workspace|worktree|chat))${end}`,
+    String.raw`(?:(?:do|start|run|handle|fix|finish|keep|leave|make) (?:it|this|that|them) |(?:stay|continue|carry on|go on|keep (?:going|working)|work) )?(?:right )?(?:(?:in )?here|in ${old} (?:workspace|worktree|chat))${end}`,
     String.raw`(?:(?:go with|(?:re)?use|stay (?:in|with)|stick with|keep) ${old} (?:workspace|worktree|chat)|(?:go with|(?:re)?use|in|into|stay (?:in|with)|stick with) (?:the|that|your|my) (?:old|existing|current|same|other) one)${end}`,
     String.raw`(?:with )?(?:no|not|not in|no need for|without|instead of|rather than|(?:don['\u2019]?t|do not) (?:start|open|create|make|use|need|want))(?: (?:an?|any|the|its own))? (?:(?:${NEW_WORD} )*(?:workspace|worktree)|(?:${NEW_WORD} )+agent)(?: (?:for (?:it|this|that|these|now)|needed|necessary))?${end}`,
   ].map(r => `^(?:(?:but|just|please|only|yes|ok|sure) )*${r}`).join("|"));
@@ -662,7 +667,10 @@ export function decisionStart(d: AnsweredDecision, teams?: Teams): string[] | nu
   const words = typedWords(d);
   // What they typed reads like a chat message about that decision.
   const own = words ? startApproval(words, d.question, teams) : null;
-  if (words !== null && (!own || staysHere(words))) return null;
+  // A yes was read part by part already (notYetAYes): "yes, and continue here with the review" is one.
+  if (words !== null && (!own || own.via !== "yes" && staysHere(words))) return null;
+  // On a question without options a whole request waits for its condition too.
+  if (freeWords(d) && plainlyAsks(words!) && waits(words!)) return null;
   // "yes" is the plain answer to any question, so it starts only what a picked "Yes" would, or what it says itself.
   if (own?.via === "yes" && !startsWork("yes", d.question, teams) && !INTO_NEW.test(words!)) return null;
   return own ? own.keys ?? (forOther(words, teams) ? [] : startKeys([d.question], teams)) : optionKeys(d.label, d.question, teams);
@@ -674,7 +682,7 @@ export function decisionStart(d: AnsweredDecision, teams?: Teams): string[] | nu
  */
 const cardStartsWorkspace = (text: string, teams?: Teams) => !!answeredDecisions(text)?.some(d => {
   const free = freeWords(d) && typedWords(d);
-  return decisionStart(d, teams) && SAYS_WORKSPACE.test([d.question, free ?? d.label, d.words].join(" ").toLowerCase()) && (!free || plainlyAsks(free) || startsWork("yes", d.question, teams));
+  return decisionStart(d, teams) && SAYS_WORKSPACE.test([d.question, free ?? d.label, d.words].join(" ").toLowerCase()) && (!free || plainlyAsks(free) || INTO_NEW.test(free) || startsWork("yes", d.question, teams));
 });
 
 /** A Follow-up answer from the Overseer's own card: exactly the decisions answered with a start pick. */
