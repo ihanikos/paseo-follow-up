@@ -1,5 +1,6 @@
 import { NAMED_REF_IN_TEXT, parsePrKey, samePrKey } from "../shared/forge";
 import { clipText } from "../shared/clip-text";
+import { linkOf } from "../shared/link-end";
 import { onlyWork, plainNames, shortSteps } from "./step-words";
 
 /**
@@ -139,11 +140,15 @@ const TOKEN = /\u0001(\d+)\u0001/g;
 const tokensIn = (s: string) => [...s.matchAll(TOKEN)].map(m => Number(m[1]));
 const titlesOf = (known: Known) => new Set(known.workspaces.map(w => flat(w.title).toLowerCase()));
 
-/** The names in a text, each put in as a token, so a title with "and" in it is one name. */
-function named(raw: string, known: Known): { text: string; refs: Ref[] } {
+/** Stands in a sentence with a question mark right behind a link: all of that sentence is a question, and it takes back what they said before. */
+const ASKED = "\u0004";
+/** Whether a question mark stands behind a link, with or without a sign like an emoji after it. */
+const asksBehind = (link: string) => { const all = link.replace(/[\p{So}\p{Cf}\uFE0F]/gu, ""); return /[?\uff1f\u061f]/.test(all.slice(linkOf(all).length)); };
+/** The names in a text, each put in as a token, so a title with "and" in it is one name. `asked`: what to put behind a link with a question mark. */
+function named(raw: string, known: Known, asked = ""): { text: string; refs: Ref[] } {
   const refs: Ref[] = [], put = (r: Ref) => ` \u0001${refs.push(r) - 1}\u0001 `;
   let text = raw.replace(/\u2019/g, "'").replace(/\b(prs?|issues?)#(?=\d)/gi, "$1 #");
-  text = text.replace(/https?:\/\/[^\s/]+\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?(?:pull|issues|merge_requests)\/(\d+)[^\s,;)]*/gi, (_, repo: string, n: string) => put({ kind: "number", repo: repo.toLowerCase(), number: Number(n) }));
+  text = text.replace(/https?:\/\/[^\s/]+\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?(?:pull|issues|merge_requests)\/(\d+)[^\s,;)]*/gi, (all: string, repo: string, n: string) => `${put({ kind: "number", repo: repo.toLowerCase(), number: Number(n) })}${asksBehind(all) ? asked : ""}`);
   const titles = [...titlesOf(known)].filter(t => t.length > 2 && !t.split(" ").every(w => PLAIN.has(w) || SAYS.has(w))).sort((a, b) => b.length - a.length);
   // One that says no or names a condition ("After the release") is a name only where "archive" names it.
   for (const title of titles) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}\\u0001/#-])${escape(title).replace(/ /g, "\\s+")}(?![\\p{L}\\p{N}/#-])`, "giu"), (m: string, at: number, whole: string) =>
@@ -175,7 +180,7 @@ const POSTS = /^((?:[^:\n]{0,40}\b)?(?:reply|comment|answer|post|send|approve|re
 const bare = (text: string) => flat(text.trim().replace(/^```[^\n]*\n([\s\S]*?)\n?```$/, "$1").replace(/^\s*>\s?/gm, "")).replace(/^(?:"([^"]*)"|\u201c([^\u201d]*)\u201d|`([^`]*)`)$/, (_, a?: string, b?: string, c?: string) => a ?? b ?? c ?? "");
 /** Each sentence of a text, with what ends it. */
 const sentences = (text: string) => [...text.replace(/https?:\/\/\S*[\w/]/g, " ").replace(/:(?=\S)/g, " ").replace(/\u2026/g, "...").replace(/^\s*(?:[-*\u2022]|\d+[.)])\s+/gm, "").matchAll(/((?:[^.!?;:\n]|\.(?!\s|\.|$))*)([.!?;:\n]+|$)/g)].filter(m => m[0]).map(m => ({
-  s: flat(m[1]!.replace(/\*\*|__/g, "")).toLowerCase(), end: m[2]! }));
+  s: flat(m[1]!.replace(/\*\*|__|\u0004/g, "")).toLowerCase(), end: m[1]!.includes(ASKED) ? `${m[2]!}?` : m[2]!, asked: m[1]!.includes(ASKED) }));
 
 type Order = { verb: Verb; refs: Ref[]; /** "it", "them" or no name at all. */ points: boolean; many: boolean; stack: boolean; reason: Act["reason"] | null; of: number | null; /** Whom or what it names. */ names: string[] };
 type Sentence = { kind: "read"; orders: Order[]; yes: boolean } | { kind: "no"; /** Only about these; [] for all. */ refs: Ref[]; hangs: boolean } | { kind: "unclear"; /** It says nothing besides a name: "yes, #12", "thanks for #12". */ bare?: boolean };
@@ -250,14 +255,14 @@ function read(said: Said, known: Known, talk: Talk): Event[] {
   const post = POSTS.exec(said.text), titles = titlesOf(known);
   // A title in quotes is still that name.
   const own = plainNames(post ? `${said.text.slice(0, post.index)}${post[1]!.replace(/\s+with(?: (?:this|these|that|the following))?$/i, "")}` : said.text).replace(/"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d/g, (m, a?: string, b?: string) => titles.has(flat(a ?? b ?? "").toLowerCase()) ? a ?? b! : m);
-  const { text, refs } = named(withoutQuotes(own, QUOTE).replace(SIGNS, " "), known);
+  const { text, refs } = named(withoutQuotes(own, QUOTE).replace(SIGNS, " "), known, ASKED);
   let names: Ref[] = [];
   const events: Event[] = [], no = (unsure: boolean, about: Ref[] = []) => { events.push({ kind: "no", refs: about, names, unsure, said }); };
   /** `mixed`: a part that is no order, no yes and no thanks: a question over a pasted line, or a line about whose words follow. */
   let onlyYes = true, yes = false, told = false, mixed = asksText(said.before || (said.unseen ?? ""), known) ? "The question before it asked what to write, so this may be the text." : null;
   // "???" or "..." alone: no word to read.
   if (text.trim() && !/[\p{L}\p{N}]/u.test(text)) no(true);
-  for (const { s, end } of sentences(text)) {
+  for (const { s, end, asked } of sentences(text)) {
     const named = names = tokensIn(s).map(i => refs[i]!), asks = end.includes("?") && !POLITE.test(s);
     const unclear = () => { if (one?.kind === "unclear" && one.bare) names = []; no(true); onlyYes = false; talk.unclear = true; };
     const one = s ? sentence(s, refs, !!known.own) : null;
@@ -267,7 +272,7 @@ function read(said: Said, known: Known, talk: Talk): Event[] {
       if (told) { if (one.kind === "no") no(false, one.refs); else unclear(); }
       else if (s === QUOTE) { no(true); talk.unclear = true; }
       else if (one.kind === "no" && !(asks && ASKS_WHEN.test(s))) { no(false, one.refs); onlyYes = false; talk.unclear ||= !known.own || one.refs.length > 0; if (one.hangs) mixed = MORE; }
-      else if (asks || (one.kind === "unclear" && end.includes("?"))) { if (DOUBTS.test(s) || !ASKS_FACT.test(s)) no(true); else if (named.length && !ASKS_WH.test(s)) no(true, named); onlyYes = false; talk.unclear = true; mixed = MORE; }
+      else if (asks || (one.kind === "unclear" && end.includes("?"))) { if (asked) unclear(); else if (DOUBTS.test(s) || !ASKS_FACT.test(s)) no(true); else if (named.length && !ASKS_WH.test(s)) no(true, named); onlyYes = false; talk.unclear = true; mixed = MORE; }
       else if (one.kind !== "read") { unclear(); mixed = MORE; }
       else {
         if (one.orders.length) onlyYes = false;

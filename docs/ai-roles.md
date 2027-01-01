@@ -524,6 +524,7 @@ it answers itself, bigger work goes to a new workspace.
     "When it's ready" goes with a merge only. What they type on a card counts too, under Something else and on a question without
     options (`answersOf`); a picked option doesn't, and a no in one still takes back. A typed answer that reads like a pick
     ("B — not that one") is theirs when the question asked in that chat has no options and was answered with exactly that (`typedAnswer`). After a question about what to write, the message is the text.
+    A question mark right behind a link (`linkOf` in `shared/link-end.ts` says where a link ends) makes its sentence a question.
   - *"It", "them" and a yes* are about what they named themselves since the Assistant last wrote, else about what its last message
     named. An answer on a card is about the question it was given on (`askedIn`: this agent's own with that number, without a draft
     on it for somebody else); when that isn't exactly one, about the title in the answer itself. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another

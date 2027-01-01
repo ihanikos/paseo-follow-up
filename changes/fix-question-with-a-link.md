@@ -1,0 +1,1 @@
+- A question with a link to a pull request is read as a question.
