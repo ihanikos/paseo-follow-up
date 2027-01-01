@@ -347,7 +347,7 @@ it answers itself, bigger work goes to a new workspace.
   can hold whole offers Plan it again). That part is made anew from the plans
   still on an open card whenever they change, after the Assistant's own words; a closed card keeps the text it had. The line names only what
   isn't the usual (`view.own`): a name that isn't made from the issue, a base that isn't the project's default, an agent
-  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids; every answer and feed goes through `leaving`): while it is picked
+  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids; every answer and feed goes through `leavingFrom`): while it is picked
   with no note, the card's button says "Start it" instead of "Send to agent".
   - **At most what was shown.** A press gives `starts` back, from the app and from a message on a chat line
     ([channels.md](channels.md)). When the option holds a plan that wasn't there, or the press doesn't say (an older
