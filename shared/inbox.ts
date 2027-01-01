@@ -306,10 +306,11 @@ const factKinds = (needs: Needs | null): string[] => (needs?.reasons ?? []).flat
 const DONE = ":done";
 const eachNotified = (e: Entry, f: (kinds: Record<string, string>, pr: string) => Record<string, string>): void => { if (e.notified) e.notified = Object.fromEntries(Object.entries(e.notified).map(([pr, kinds]) => [pr, f(kinds, pr)])); };
 const without = (kinds: Record<string, string>, drop: (k: string) => boolean) => Object.fromEntries(Object.entries(kinds).filter(([k]) => !drop(k)));
-/** The developer cleared the row: every fact its flags could have named is done with, until it ends or changes. */
-function markDone(e: Entry, before?: string): void {
-  const flagged = factKinds(before && e.needs ? { ...e.needs, reasons: e.needs.reasons.filter(r => r.at < before) } : e.needs);
-  if (flagged.length) eachNotified(e, kinds => ({ ...kinds, ...Object.fromEntries(flagged.filter(k => k in kinds).map(k => [k + DONE, kinds[k]!])) }));
+/** The developer cleared the row: every fact its flags could have named is done with, until it ends or changes. Not the
+ * one a flag they keep names: it came after their message. */
+function markDone(e: Entry, keep: Needs | null = null): void {
+  const flagged = factKinds(e.needs), kept = new Set((keep?.reasons ?? []).flatMap(r => r.key ? [factSlot(r.key)] : []));
+  if (flagged.length) eachNotified(e, (kinds, pr) => ({ ...kinds, ...Object.fromEntries(flagged.filter(k => k in kinds && !kept.has(`${pr} ${k}`)).map(k => [k + DONE, kinds[k]!])) }));
 }
 /** Undo, of one agent or of several at once: what comes back isn't done with. */
 export function notDone(notified: Entry["notified"], back: Entry["needs"]): Entry["notified"] {
@@ -522,7 +523,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       // Invariant 280: an open card that asks keeps its row through the developer's message (cardHoldsRow): a chat
       // message settles nothing, so only its run-state flags go; Done, the card's Reply or record_answer clear it.
       if (e.quota && !(event.since && e.quota.at >= event.since)) e.quota = null; // invariant 494: the agent runs again.
-      if (event.from === "tom") { if (!cardHoldsRow(e.brief)) markDone(e, event.since); e.needs = cardHoldsRow(e.brief) ? withoutRunState(e.needs, event.since) : event.since ? raisedSince(e.needs, event.since) : null; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
+      if (event.from === "tom") { const holds = cardHoldsRow(e.brief), kept = holds ? withoutRunState(e.needs, event.since) : event.since ? raisedSince(e.needs, event.since) : null; if (!holds) markDone(e, kept); e.needs = kept; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
       else { e.needs = withoutRunState(e.needs, event.since); if (!e.needs) e.snooze = null; }
       break;
     case "permission": flag("permission", event.detail, `permission:${event.requestId}`); break; // #4

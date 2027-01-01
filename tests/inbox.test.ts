@@ -570,6 +570,14 @@ test("D3: a developer's message keeps what its turn raised beside an open ask, a
     assert.deepEqual([needs(e), Object.values(e.notified ?? {}).some(kinds => "checks:done" in kinds)], [left, done]);
   }
 });
+test("D3: a developer's message is done with another PR's older red checks when new ones come during the turn's start", () => {
+  const red = (n: number) => `acme/app#${n}:abc:checks`, both = [1, 2].reduce((e, n) => reduce(e, { type: "ci", dedupeKey: red(n), detail: `Lint ${n}` }, at(n)), newEntry("a1"));
+  const told = reduce(both, { type: "message", from: "tom", since: at(2) }, at(3));
+  const left = (...prs: number[]) => needs(reduce(told, { type: "facts_live", live: ["ci"], still: prs.map(n => ({ reason: "ci", key: red(n), detail: `Lint ${n}` })) }, at(4)));
+  assert.deepEqual([left(1, 2), left(2), left(1)], [["ci"], ["ci"], []]);
+  const third = reduce(told, { type: "ci", dedupeKey: red(3), detail: "Lint 3" }, at(4)), still = [{ reason: "ci" as const, key: red(2), detail: "Lint 2" }];
+  assert.equal(reduce(third, { type: "facts_live", live: ["ci"], still }, at(5)).needs?.reasons[0]?.key, red(2), "the one that came after the message is still news");
+});
 test("D3: a pause told to a parent archived meanwhile is flagged on its child", async () => {
   const main = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main" }), pauses = [{ id: "x", agentId: "child", turnId: "t1", phase: "attention", dismissed: false } as unknown as GuardPause];
   let during: (() => Promise<void>) | null = () => archive("main");
