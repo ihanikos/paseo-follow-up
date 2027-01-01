@@ -12,5 +12,6 @@ export const LIMITS: Record<"renders" | "calls" | "restyled" | "reads" | "bytes"
 export const RESUME_SHARE: number;
 export const START_BYTES: number;
 export const NOT_AT_START: string[];
+export function readsIn(asked: { name: string; input?: { reads?: { name: string }[] } | null }[]): Record<string, number>;
 export function judge(readings: Readings): string[];
 export function table(readings: Readings): string;

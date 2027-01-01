@@ -24,7 +24,7 @@ import { harnessEnv, harnessConfig } from "./harness-env.mjs";
 import { launchBrowser } from "./harness-browser.mjs";
 import { linkRuntimeDeps } from "./plugin-deps.mjs";
 import { freePort } from "./free-port.mjs";
-import { HOME_MODEL_MARK, judge, table } from "./big-workspace-rules.mjs";
+import { HOME_MODEL_MARK, judge, table, readsIn } from "./big-workspace-rules.mjs";
 
 const exec = promisify(execFile);
 const arg = name => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? resolve(process.argv[i + 1]) : null; };
@@ -227,7 +227,7 @@ async function measure() {
   await page.evaluate(() => sessionStorage.setItem("freeze-start", "1"));
   traffic = { reads: {}, bytes: {}, asked: [] };
   await page.reload(); await page.getByText(`Continue with part ${TURNS - 1}`, { exact: true }).last().waitFor({ timeout: 120_000 }); await sleep(6000);
-  const reload = { reads: traffic.reads, bytes: traffic.bytes, list: traffic.asked.filter(a => /^follow\.(workspaces-feed|list)$/.test(a.name)).map(a => ({ name: a.name, since: a.input?.since ?? null })) };
+  const reload = { reads: readsIn(traffic.asked), bytes: traffic.bytes, list: traffic.asked.filter(a => /^follow\.(workspaces-feed|list)$/.test(a.name)).map(a => ({ name: a.name, since: a.input?.since ?? null })) };
   return { rounds, bursts, first, reload };
 }
 
