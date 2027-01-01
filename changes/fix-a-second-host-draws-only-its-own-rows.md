@@ -1,1 +1,1 @@
-- Right after you add a second host, its list no longer shows rows of the first one for a moment. When Read or Later can't be done, the item comes back and Follow-up says so.
+- With several computers, every press reaches the computer it belongs to, also while that one answers slowly. When Read or Later can't be done, the item comes back and Follow-up says so. Update Follow-up on every computer.
