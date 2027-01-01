@@ -54,6 +54,8 @@ test("a yes to closing it for a reason is one for that reason", () => {
   for (const said of [say("yes", DUP), card(`${DUP}\n${DUP.replace("Close", "Shall I close")}`)]) assert.deepEqual([close("duplicate", 14), close("duplicate", 13), close("completed")].map(a => by(said, a)), [[null], [null], [null]], "two are named, so it takes their own words");
   assert.deepEqual(by(say("yes", "Close acme/app#12?"), close()), ["m1"]);
   assert.deepEqual(by(say("yes", "Close acme/app#12?"), close("not_planned")), ["m1"], "the question gave none");
+  const PLAIN = card("Close acme/app#12?\nShall I close it?");
+  assert.deepEqual([close(), close("completed"), close("not_planned"), close("duplicate"), close("duplicate", 14)].map(a => by(PLAIN, a)), [["m1"], ["m1"], [null], [null], [null]], "a card that gave none");
 });
 
 test("it, them or a yes counts only when the Assistant's last message named exactly that", () => {
