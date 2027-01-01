@@ -140,6 +140,8 @@ export default texts(() => ({
     kit: {
       opensItInPullRequestsHoverTo: ["Opens it in Pull requests; hover to preview",
         "Screen-reader hint on a PR link icon; pressing opens its page in Pull requests, hovering previews it."],
+      opensItBesideThisView: ["Opens its details here",
+        "Screen-reader hint on a PR link; pressing opens the PR's details without leaving the current view: in a panel beside it, a sheet over it, or the pane the link is in."],
       opensInYourBrowser: ["Opens in your browser",
         "Screen-reader hint on a PR link icon when in-app PR navigation is unavailable; pressing opens the browser."],
       unknown: ["Unknown",

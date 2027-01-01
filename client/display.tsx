@@ -11,7 +11,7 @@ import { useEffect } from "react";
 import { Platform, View } from "react-native";
 import { Text } from "./text";
 import { sharedRead } from "./shared-read";
-import { followUpRowOn, DEFAULT_OPEN_WORKSPACE_ON, headerButtonOpens, type HeaderButtonOpens, displayPreferences, displayRpc, type OpenWorkspaceOn } from "../shared/display";
+import { followUpRowOn, prBesideOn, DEFAULT_OPEN_WORKSPACE_ON, headerButtonOpens, type HeaderButtonOpens, displayPreferences, displayRpc, type OpenWorkspaceOn } from "../shared/display";
 import { sidebarVisibility } from "./sidebar-visibility";
 import { SidebarSetup } from "./sidebar-rows";
 import { useDisplaySettings } from "./display-settings";
@@ -75,7 +75,7 @@ export function LanguageAndKeys({ theme, compact }: Pick<PluginSurfaceProps, "th
 export function DisplaySections({ theme, compact = false }: Pick<PluginSurfaceProps, "theme"> & { compact?: boolean }) {
   const tr = useText();
   const settings = useDisplaySettings();
-  const dispatchOn = useFeatureOn("dispatch");
+  const dispatchOn = useFeatureOn("dispatch"), prsOn = useFeatureOn("prs");
   const ready = settings.status === "ready" ? settings.values : undefined;
   useEffect(() => { if (ready !== undefined) publishDisplay(ready); }, [ready]);
 
@@ -123,6 +123,8 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
         disabled={settings.saving} onValueChange={v => save(v === "none" ? { enable_header_button: false } : { enable_header_button: true, header_button_opens: v })} /></Lined>
       <SwitchRow {...look} lead label={tr("settings.display.showFollowUpBesideTheChat")} hint={tr("settings.display.openingAChatFromFollowUpAlso")}
         value={values.enable_dock_beside_chat} disabled={settings.saving} onChange={enable_dock_beside_chat => save({ enable_dock_beside_chat })} />
+      <SwitchRow {...look} lead label={tr("settings.display.openPullRequestsBesideTheView")} hint={tr("settings.display.aPullRequestYouPressOpensNextTo")}
+        value={prBesideOn(values)} disabled={settings.saving || !prsOn} onChange={enable_pr_beside => save({ enable_pr_beside })} />
     </RowsCard></SettingsSection>
     <SettingsSection title={tr("settings.display.lists")} info={tr("settings.display.commandKCtrlKOnWindowsAnd")} theme={theme} compact={compact}><RowsCard theme={theme}>
       <SwitchRow {...look} lead label={tr("settings.display.flagAgentsThatNeedYou")} hint={tr("settings.display.eachAgentThatNeedsYouGetsIts")}

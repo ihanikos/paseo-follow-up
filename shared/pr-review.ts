@@ -168,6 +168,8 @@ export const reviewActSchema = lazySchema(() => z.object({
   /** edit, remove, send: which comment; undo: the comment it takes back, instead of the review; add: the caller's own id for it, the same when it asks again. */ id: z.string().min(1).max(64).optional(),
   /** submit, hold: the verdict; summary: the review's top text (submit may carry it too). */
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
+  /** submit: the comments the caller shows; one that isn't here, or one here that isn't among them, refuses it. Edits made elsewhere aren't checked. */
+  shown: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
   /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it, and all of a hold. */
   head: z.string().max(200).optional(),
   /** hold: the caller's own id for it. undo: the hold it takes back, whichever waits now; without it, the one that waits. */

@@ -11,6 +11,7 @@ import { isLight, withAlpha } from "./theme";
 import { Field } from "./field";
 import { useText } from "./i18n";
 import { openLink } from "./open-link";
+import { pressBesideSeam as pressBeside } from "./pr-link-seam";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { holdKeyboard } from "./terminal-keyboard";
 
@@ -34,12 +35,12 @@ export const hasPicture = (terminal: string) => !!PICTURES.get(terminal)?.keep;
 
 type Look = { palette: string[]; ink: string; back: string; link: string; size: number; line: number };
 const colourOf = (v: number | string | undefined, l: Look) => v === undefined ? undefined : typeof v === "number" ? l.palette[v] : v === "text" ? l.ink : v === "back" ? l.back : v;
-const PaintedRow = memo(function PaintedRow({ row, cursor, look, onLink }: { row: Row; cursor: number | null; look: Look; onLink: (url: string) => void }) {
+const PaintedRow = memo(function PaintedRow({ row, cursor, look, onLink }: { row: Row; cursor: number | null; look: Look; onLink: (url: string, e?: unknown) => void }) {
   const base = { color: look.ink, fontFamily: monoFamily, fontSize: look.size, lineHeight: look.line, ...(Platform.OS === "web" ? { whiteSpace: "pre-wrap", wordBreak: "break-all" } as object : {}) };
   const bits: React.ReactNode[] = []; let at = 0;
   const piece = (t: string, r: Row[number] | null, on: boolean) => {
     const s = r?.s ?? 0, u = r?.u;
-    bits.push(<Text key={bits.length} {...(u ? { accessibilityRole: "link" as const, accessibilityHint: u, onPress: () => onLink(u) } : {})} style={{ ...base, color: on ? look.back : u ? look.link : colourOf(r?.f, look) ?? look.ink, backgroundColor: on ? look.ink : colourOf(r?.b, look), fontWeight: s & 1 ? "700" : "400", opacity: s & 2 ? 0.7 : 1, fontStyle: s & 4 ? "italic" : "normal", textDecorationLine: u || s & 8 ? "underline" : "none" }}>{t}</Text>);
+    bits.push(<Text key={bits.length} {...(u ? { accessibilityRole: "link" as const, accessibilityHint: u, onPress: (e: unknown) => onLink(u, e) } : {})} style={{ ...base, color: on ? look.back : u ? look.link : colourOf(r?.f, look) ?? look.ink, backgroundColor: on ? look.ink : colourOf(r?.b, look), fontWeight: s & 1 ? "700" : "400", opacity: s & 2 ? 0.7 : 1, fontStyle: s & 4 ? "italic" : "normal", textDecorationLine: u || s & 8 ? "underline" : "none" }}>{t}</Text>);
   };
   for (const r of row) {
     const k = cursor === null ? -1 : cursor - at;
@@ -120,7 +121,7 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
     return holdKeyboard(box.current as never, field.current, { on: setOn, key, selected });
   }, [live, leaveTo]);
   const typed = (v: string) => { if (!v) send.current("\x7f"); else { const text = v.replace(KEPT, ""); if (text) send.current(text.replace(/\n/g, "\r")); } };
-  const link = (url: string) => { void openLink(url, { workspaceId }).catch(() => undefined); };
+  const link = (url: string, e?: unknown) => pressBeside(url, () => { void openLink(url, { workspaceId }).catch(() => undefined); }, e);
   // Selecting text to copy never takes the keyboard.
   const press = () => { if (live && !selected()) field.current?.focus(); };
   const clipboard = (globalThis as { navigator?: { clipboard?: { readText?: () => Promise<string> } } }).navigator?.clipboard;
@@ -129,7 +130,7 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
   // As large as the command over it, on the same card: never Paseo's Code size.
   return <View style={{ gap: 6 }}>
     {reads && shown && <Feed terminal={terminal} onEvent={got} />}
-    <View ref={box} collapsable={false} {...(Platform.OS === "web" ? { tabIndex: -1 } : {})} style={{ ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}), backgroundColor: look.back, overflow: "hidden" }}>
+    <View ref={box} collapsable={false} /* `typing`: Esc is the command's, before the PR open beside it (client/pr-panel.tsx). */ {...(Platform.OS === "web" ? { tabIndex: -1, dataSet: { typing: live && on ? "1" : undefined } } as object : {})} style={{ ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}), backgroundColor: look.back, overflow: "hidden" }}>
       <ScrollView ref={scroll} nestedScrollEnabled keyboardShouldPersistTaps="handled" style={[STABLE_GUTTER, { height }]} scrollEventThrottle={50}
         onScroll={e => { const n = e.nativeEvent; stuck.current = n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 24; }}
         onContentSizeChange={(_w, h) => { setTall(was => live ? Math.max(was, h) : h); if (stuck.current) scroll.current?.scrollToEnd({ animated: false }); }}>

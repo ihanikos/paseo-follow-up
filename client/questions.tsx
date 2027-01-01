@@ -11,7 +11,8 @@ import { Platform, View, useWindowDimensions, type ViewStyle } from "react-nativ
 import { Pressable, Text } from "./text";
 import { TextRole, type TextRoleName } from "./type-scale";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { Icon, Modal, ScrollView, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { activityRpc, answerQuestionRpc } from "../shared/contracts";
 import { AttachImageButton, ImageField, PICKER_ON, STILL_READING, useImageAttachments } from "./image-attach";

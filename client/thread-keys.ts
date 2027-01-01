@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
-import { keyIsMine } from "./list-keys";
+import { PANEL, keyIsMine } from "./list-keys";
 
 /**
  * The keys of the threads that stand in the code (invariant `threads-stand-on-their-line`): N and Shift N go to the next
@@ -9,7 +9,7 @@ import { keyIsMine } from "./list-keys";
  */
 type El = { id: string; isConnected: boolean; style: { outline: string; outlineOffset: string }; closest(s: string): El | null; hasAttribute(n: string): boolean; setAttribute(n: string, v: string): void; focus(o: { preventScroll: boolean }): void; addEventListener(t: "blur", f: () => void, o: { once: boolean }): void };
 type Key = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; target: unknown; currentTarget: unknown; preventDefault(): void };
-type Doc = { body: unknown; activeElement: El | null; getElementById(id: string): El | null; addEventListener(t: string, f: (e: Key) => void): void; removeEventListener(t: string, f: (e: Key) => void): void };
+type Doc = { body: unknown; activeElement: El | null; getElementById(id: string): El | null; addEventListener(t: string, f: (e: Key) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: Key) => void, capture?: boolean): void };
 const doc = () => (globalThis as unknown as { document: Doc }).document;
 const WEB = Platform.OS === "web", ID = "follow-up-line-";
 const plain = (e: Key) => !e.metaKey && !e.ctrlKey && !e.altKey;
@@ -60,9 +60,11 @@ export function useThreadSteps(page: () => unknown, step: (by: 1 | -1) => void, 
       if (!root || root.closest('[aria-hidden="true"]') || t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName ?? "") || !keyIsMine(t as never, root as never, doc() as never, true)) return;
       e.preventDefault(); now.current.step(e.shiftKey ? -1 : 1);
     };
+    // The PR panel lets no key pressed in it on to the page: its own files hear those on the way down.
+    const inPanel = (e: Key) => { const at = (e.target as El | null)?.closest?.(PANEL); if (at && at === now.current.page()) hear(e); };
     const touch = () => { last = null; now.current.touched(); }, d = doc();
-    d.addEventListener("keydown", hear); d.addEventListener("pointerdown", touch); d.addEventListener("wheel", touch);
-    return () => { d.removeEventListener("keydown", hear); d.removeEventListener("pointerdown", touch); d.removeEventListener("wheel", touch); };
+    d.addEventListener("keydown", hear); d.addEventListener("keydown", inPanel, true); d.addEventListener("pointerdown", touch); d.addEventListener("wheel", touch);
+    return () => { d.removeEventListener("keydown", hear); d.removeEventListener("keydown", inPanel, true); d.removeEventListener("pointerdown", touch); d.removeEventListener("wheel", touch); };
   }, []);
 }
 

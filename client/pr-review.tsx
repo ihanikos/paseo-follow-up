@@ -3,7 +3,8 @@ import { useHostName, usePrRpc } from "./prs-fleet";
 import { useRaiseWhile } from "./raise-over";
 import { Image, Platform, View } from "react-native";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, submitHint, SubmitScope, text, focusRing, type Theme, hovered, focused } from "./kit";
@@ -195,8 +196,9 @@ export function CommentHere({ theme, x, y, onPress }: { theme: Theme; x: number;
   const now = useRef(go); now.current = go;
   useEffect(() => {
     const d = doc()!, key = (e: ListKeyEvent & { preventDefault(): void }) => { const a = d.activeElement; if (commentKey(e, !!a && (/^(INPUT|TEXTAREA)$/.test(a.tagName ?? "") || !!a.isContentEditable))) { e.preventDefault(); now.current(); } };
-    setQuoting(1); d.addEventListener("keydown", key as never);
-    return () => { setQuoting(-1); d.removeEventListener("keydown", key as never); };
+    // In the capture phase: the panel beside a view keeps its keys from the page behind it (client/pr-panel.tsx).
+    setQuoting(1); d.addEventListener("keydown", key as never, true);
+    return () => { setQuoting(-1); d.removeEventListener("keydown", key as never, true); };
   }, []);
   return <View nativeID={HERE} {...{ onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() } as object} style={{ position: "absolute", left: x, top: y, zIndex: 20 }}>
     <Button theme={theme} kind="primary" icon="MessageSquarePlus" title={tr("prs.session.verdict.comment")} keyHint="C" onPress={go} />
@@ -538,7 +540,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
     const had = mine.seen.includes(there); if (had ? there === mine.words : there.includes(mine.words.trim())) setMine(null); else if (!had) setMine({ words: `${there}\n\n${mine.words}`, seen: alsoTold(mine.seen, there) });
   }, [there]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Saves or sends them; only the words that went are cleared. */
-  const say = async (a: Pick<ReviewAct, "op" | "event">) => {
+  const say = async (a: Pick<ReviewAct, "op" | "event" | "shown">) => {
     const seen = alsoTold(mine?.seen ?? [there], summary); if (mine) setMine({ words: summary, seen });
     const out = await act({ ...a, summary, seen }); if (!out.unseen && readKept(at, mine)?.words === summary) setMine(null); return out;
   };
@@ -551,7 +553,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
     if (unadded(pr.key, comments, tr)) { saveSummary(); onClose(); return; }
     setBusy(true);
     try {
-      const out = await say({ op: "submit", event });
+      const out = await say({ op: "submit", event, shown: comments.map(cm => cm.id) });
       onClose();
       const open = [{ label: `Open on ${changeNoun([pr.repo]).site}`, onPress: () => ctx.openLink(out.sent?.url ?? pr.url) }];
       // GitLab: the comments went but the approval didn't (a push since): say both, never "Approved" (invariant 410).

@@ -21,16 +21,20 @@ export const OVERLAYS = '[role="menu"],[role="alertdialog"],[aria-modal="true"]'
 
 /** Controls whose own keys move or close them: a key pressed inside one is never the surface's. */
 const OWN_KEYS = '[role="menu"],[role="alertdialog"],[role="dialog"],[aria-modal="true"],[role="separator"],[role="slider"]';
-type Root = Pick<Node, "contains" | "checkVisibility" | "getClientRects"> | null;
-const covered = (doc: Pick<Doc, "querySelectorAll">, root: Root) => overlayOver(doc.querySelectorAll?.(OVERLAYS) ?? [], root);
+/** What the keys of a PR's files are heard in: the panel it is open in beside a view, or the Pull requests page. */
+export const PANEL = "[data-follow-pr-panel]", FRONT = `${PANEL},[data-testid="follow-up-prs-page"]`;
+type Root = Pick<Node, "contains" | "checkVisibility" | "getClientRects"> & { matches?(selector: string): boolean; compareDocumentPosition?(other: unknown): number } | null;
+/** The PR panel can stand over the dialog it was opened from: only what comes after it in the page is over it. */
+const covered = (doc: Pick<Doc, "querySelectorAll">, root: Root) => overlayOver([...doc.querySelectorAll?.(OVERLAYS) ?? []].filter(n => !root?.matches?.(PANEL) || root.compareDocumentPosition!(n) & 4), root);
 
 /**
  * Whether a key press is this surface's, for every surface with keys of its own (the lists, a review session): pressed
  * inside it, or on the page itself while the surface is in front (`claimBody`); never under a menu or dialog, inside
- * one, or on a control whose keys move it (Home's divider: arrows, Home and End resize the pane, never walk the list).
+ * one (unless it is that dialog itself: the PR panel), or on a control whose keys move it (Home's divider: arrows, Home and End resize the pane, never walk the list).
  */
 export function keyIsMine(target: Target, root: Root, doc: Pick<Doc, "body" | "visibilityState" | "querySelectorAll">, claimBody: boolean): boolean {
-  if (target?.closest?.(OWN_KEYS)) return false;
+  const own = target?.closest?.(OWN_KEYS);
+  if (own && own !== root) return false;
   return ownsKey({ inside: !!target && !!root?.contains(target), onBody: !target || target === doc.body, claimBody,
     visible: claimBody && surfaceVisible(root, doc), overlayOpen: covered(doc, root) });
 }

@@ -26,6 +26,8 @@ import type { InboxStore } from "./inbox-store";
 import type { LiveStore } from "./live";
 import { NeedsYouList } from "./needs-you";
 import { PrSheet } from "./pr-sheet";
+import { PrPanelHost } from "./pr-panel";
+import { usePrsBeside } from "./display-store";
 import { QuestionSheet, QuestionStepper } from "./questions";
 import { useReviewerSettings } from "./reviewers";
 import { textNow, useText } from "./i18n";
@@ -243,6 +245,11 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
   // The count is said once (todoLine): the header's meta when the ask leads, else the section header when items show.
   const countText = todoLabel(items.length ? items : withoutBriefQuestions(target.items, row));
 
+  // With PRs beside the view on, the open PR keeps its place whatever the popover shows: a section that
+  // moves or goes never closes it (a-pr-opens-beside-its-context). Off, the dialog lives and goes with the section.
+  const beside = usePrsBeside();
+  const prSheet = full && <PrSheet key="pr" workspace={full} prKey={sheet?.key ?? null} intent={sheet?.intent ?? null} press={sheet} theme={props.theme} compact={touch} browserReady={browser.data?.ready ?? false} onClose={() => { setSheet(null); deps.live.refresh(); }} />;
+
   // 3. The workspace's own items, only when there are some: above Sign off while they are the ask (askFirst), else below it.
   const workspaceSection = w && (asking || items.length > 0) && <View style={{ gap: 8, paddingTop: flagged && !askFirst ? 12 : 0, borderTopWidth: flagged && !askFirst ? 1 : 0, borderTopColor: c.border }}>
     {count.section && <Text style={touch ? t.section : [t.small, { fontWeight: "600" }]}>{tr("app.pill.inWorkspace", { todos: todoLabel(items) })}</Text>}
@@ -254,13 +261,14 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
         never their titles joined into one "Also: A · B" line. */}
     {asking && items.some(i => i.kind !== "question" && !echoed.has(i.key)) && <NeedsYouList workspace={w} theme={props.theme} compact={touch} flush
       rows={items.filter(i => i.kind !== "question" && !echoed.has(i.key))} actions={{ after: () => deps.live.refresh(), openPr: (key, intent) => setSheet({ key, intent }), openQuestion: setQuestion }} />}
-    {full && <PrSheet workspace={full} prKey={sheet?.key ?? null} intent={sheet?.intent ?? null} theme={props.theme} compact={touch} browserReady={browser.data?.ready ?? false} onClose={() => { setSheet(null); deps.live.refresh(); }} />}
+    {!beside && prSheet}
     {full && <QuestionSheet workspace={full} questionId={question} theme={props.theme} compact={touch} onClose={() => { setQuestion(null); deps.live.refresh(); }} />}
   </View>;
 
   // The 6 s after a sign-off (or Done's toast window): the pill stays a popover, and Undo is its one action.
   const doneWindow = state?.mode === "undo" && state.label === "Done";
   if (state?.mode === "undo") return <Canvas testID="follow-up-pill-popover"><View style={{ width: 380, maxWidth: "100%", gap: 10, marginTop: touch ? -12 : 0 }}>
+    <PrPanelHost theme={props.theme} />
     <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
       <Icon name="Check" size={14} color={c.foregroundMuted} />
       <Text style={t.meta}>{doneWindow ? tr("app.pill.doneUndo") : tr("app.pill.readUndo")}</Text>
@@ -269,6 +277,7 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
       <Button theme={props.theme} compact={touch} grow={touch} kind="secondary" icon="Undo2" title={tr("app.pill.undo")} accessibilityHint={doneWindow ? tr("app.pill.undoDoneHint") : tr("app.pill.undoReadHint")}
         onPress={() => done(() => void deps.inbox.undo([agentId]))} />
     </View>
+    {beside && prSheet}
   </View></Canvas>;
 
   // 4. Quiet footer, pinned below the scrolling body on Paseo 0.20+; on older Paseo it scrolls along, 12px below the body
@@ -284,6 +293,7 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
   </View>;
 
   return <Canvas testID="follow-up-pill-popover" footer={footer}><View style={{ width: 380, maxWidth: "100%", gap: 12, marginTop: touch ? -12 : 0 }}>
+    <PrPanelHost theme={props.theme} />
     {/* 1. The ask, in one line. */}
     {headline ? <View style={{ gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
@@ -324,6 +334,6 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
 
     {!askFirst && workspaceSection}
     {main && !w && query.error && <Text style={t.meta}>{tr("app.pill.readFailed", { error: errorText(query.error) })}</Text>}
-
+    {beside && prSheet}
   </View></Canvas>;
 }

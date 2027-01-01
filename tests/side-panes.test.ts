@@ -113,7 +113,7 @@ test("home_detail_fraction is a host Display field with the split's bounds", () 
 
 test("the list's keyboard walk leaves a divider's keys to the divider (arrows, Home and End resize the pane)", async () => {
   const keys = await readFile(join(root, "client/list-keys.ts"), "utf8");
-  assert.match(keys, /const OWN_KEYS = '[^']*\[role="separator"\][^']*';[\s\S]*closest\?\.\(OWN_KEYS\)\) return false;/, "useListKeys skips a focused separator");
+  assert.match(keys, /const OWN_KEYS = '[^']*\[role="separator"\][^']*';[\s\S]*own = target\?\.closest\?\.\(OWN_KEYS\);\s+if \(own && own !== root\) return false;/, "useListKeys skips a focused separator");
   const split = await readFile(join(root, "client/split.tsx"), "utf8");
   assert.match(split, /role: "separator"/);
   assert.match(split, /":focus-visible"/, "the focus ring shows for keyboard focus, never for a drag's mousedown");

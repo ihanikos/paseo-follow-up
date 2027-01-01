@@ -15,6 +15,7 @@ import { prInboxRpc, setPrSectionsRpc } from "../shared/contracts";
 const { baseView, labelled, rpc, textOf, withReviewers, withStorage } = await import("./support/slow-prs-page");
 const { PrsPage } = await import("../client/prs");
 const { BADGE_KEY, PrsSidebarRow, PRS_KEY } = await import("../client/prs-entry");
+const { PrsFleetRouter, usePrsFleet } = await import("../client/prs-fleet");
 
 const DAY = 24 * 3_600_000;
 const asked = (number: number, pushedAt: number) => pr({ number, author: { login: "nia-v", name: "Nia Vale" }, requested: "you", reviewers: [{ login: "kai-dev", name: "Kai Doe", state: "waiting" }], mergeable: "blocked", canMerge: false, pushedAt });
@@ -41,14 +42,17 @@ async function pageAndRow(t: TestContext, hosts: string[]) {
   const save = (input: unknown) => { worker.sections = structuredClone((input as { sections?: PrSections }).sections ?? input as PrSections); return structuredClone(worker.sections); };
   const prior = rpc.reply;
   rpc.reply = (name, input) => name === "follow.pr-inbox" || name === "follow.pr-inbox-badge" ? view() : name === "follow.set-pr-sections" ? save(input) : null;
-  const copies = hosts.map(hostId => ({ hostId, rpc: (async (contract: unknown, input: unknown) => contract === prInboxRpc ? view() : contract === setPrSectionsRpc ? save(input) : null) as never }));
+  const read = new Set<string>();
+  const copies = hosts.map(hostId => ({ hostId, rpc: (async (contract: unknown, input: unknown) => contract === prInboxRpc ? (read.add(hostId), view()) : contract === setPrSectionsRpc ? save(input) : null) as never }));
   const client = testQueryClient({ defaultOptions: { queries: { retry: false } } });
   notifyManager.setScheduler(cb => cb()); t.after(() => notifyManager.setScheduler(defaultScheduler));
   const orig = console.error; console.error = () => {}; t.after(() => { console.error = orig; });
   const Row = PrsSidebarRow(() => undefined);
+  // The router stands around the page, as the screen draws it (index.client.tsx's PrsHosts).
+  const Hosts = () => createElement(PrsFleetRouter, { fleet: usePrsFleet(copies, hosts[0] ?? null), children: createElement(PrsPage, { theme, compact: false, params: {}, deps: {} }) });
   const drawn = (open: boolean) => createElement(QueryClientProvider, { client },
     createElement(Row as never, { key: "row", openScreen: () => undefined, theme }),
-    open ? createElement(PrsPage, { key: "page", theme, compact: false, params: {}, deps: hosts.length ? { copies, lead: hosts[0] } : {} }) : null);
+    open ? createElement(Hosts, { key: "page" }) : null);
   let r!: Rendered;
   await act(() => { r = create(drawn(true)); });
   t.after(async () => { await act(() => { r.unmount(); }); client.clear(); rpc.reply = prior; });
@@ -56,6 +60,7 @@ async function pageAndRow(t: TestContext, hosts: string[]) {
   const number = () => r.root.findAll(n => typeof n.type === "string" && /need your review$/.test(String(n.props.accessibilityLabel ?? ""))).map(textOf)[0] ?? null;
   const show = () => labelled(r, "Needs your review, 2, hidden. Show it")[0];
   await until(async () => { await settle(); return !!show() && !!client.getQueryData(BADGE_KEY); }, "the hidden section in the sections column, and the sidebar's own read");
+  assert.deepEqual([...read].sort(), [...hosts].sort(), "every host is read");
   return { client, number, settle, show, close: () => act(() => { r.update(drawn(false)); }) };
 }
 

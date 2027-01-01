@@ -16,7 +16,8 @@ import { Pressable, Text } from "./text";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { fleetNavigation, ownerRpcFor, setFleetRouter, useRoutedRpc as useRpc, type FleetSources } from "./fleet";
 import { FleetFoot, WithFleet, type FleetView } from "./fleet-view";
-import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { ScrollView } from "./keyboard";
 import { useQuery } from "@tanstack/react-query";
 import { archiveFinishedRpc, browserStatusRpc, controlRpc, inboxBriefRpc, sendRpc } from "../shared/contracts";
@@ -912,7 +913,7 @@ function DetailPane({ s, model, theme, compact, deps, openFull, signOffNext, ask
       {steps}
     </DockedPane>
     {laterModal}
-    {full && sheet && <PrSheet workspace={full} prKey={sheet.key} intent={sheet.intent} theme={theme} compact={compact} browserReady={browser.data?.ready ?? false} onClose={() => setSheet(null)} />}
+    {full && sheet && <PrSheet workspace={full} prKey={sheet.key} intent={sheet.intent} press={sheet} theme={theme} compact={compact} browserReady={browser.data?.ready ?? false} onClose={() => setSheet(null)} />}
     {full && <QuestionSheet workspace={full} questionId={question} theme={theme} compact={compact} onClose={() => setQuestion(null)} />}
   </DismissReveal.Provider>;
 }

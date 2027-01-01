@@ -1,0 +1,3 @@
+- New setting in Settings → Display, off by default: Open pull requests beside the view. A pull request you press opens next to what you were reading. Close it, and your list, your place and your unsent reply are as you left them.
+- With Follow-up on several computers, a pull request you open is read from the computer whose workspace tracks it, and your replies on its threads go there too.
+- A question's pull request links preview on hover, and Cmd or Ctrl click on a pull request button or chip opens it in the browser. Submit review stops when a comment was added or removed since you looked.

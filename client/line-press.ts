@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Platform } from "react-native";
-import { keyIsMine } from "./list-keys";
+import { FRONT, keyIsMine } from "./list-keys";
 import { commentable, pickLines, sideOf, type Picked, type Spot } from "../shared/line-notes";
 import type { PatchLine } from "../shared/pr-inbox";
 
@@ -120,7 +120,7 @@ export function useLinePress(root: { current: unknown }, on: LineWriting | null,
       return true;
     };
     const hear = (e: Ev) => {
-      const t = e.target, tag = t as unknown as { tagName?: string; isContentEditable?: boolean } | null, front = (root.current as El | null)?.closest('[data-testid="follow-up-prs-page"]') ?? root.current;
+      const t = e.target, tag = t as unknown as { tagName?: string; isContentEditable?: boolean } | null, front = (root.current as El | null)?.closest(FRONT) ?? root.current;
       if (!root.current || (root.current as El).closest('[aria-hidden="true"]') || e.metaKey || e.ctrlKey || e.altKey || tag?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tag?.tagName ?? "") || !keyIsMine(t as never, front as never, page.document as never, true)) return;
       const done = e.key === "Escape" ? cur.current ? (clear(), true) : !!now.current.on?.close()
         : e.key === "Enter" ? !!cur.current && !t?.closest('[role="button"],[id^="follow-up-line-"]') && (now.current.on?.open(cur.current.p), clear(), true)

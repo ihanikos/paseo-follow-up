@@ -1,7 +1,8 @@
 import { useText } from "./i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
-import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { Pressable, Text } from "./text";
 import { useTopInset, type Theme } from "./kit";
 import { useReducedMotion } from "./motion";
