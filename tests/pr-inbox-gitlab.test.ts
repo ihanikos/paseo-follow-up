@@ -148,6 +148,19 @@ test("mixed hosts read Pull requests, and a GitHub-only host never asks GitLab",
   assert.equal(listed, 0, "no GitLab host: the GitLab reader is never called (nor loaded: the worker imports it on the first call)");
 });
 
+test("under GitHub's limit a read still asks GitLab, and says until when GitHub's rows stay as they were", async t => {
+  const dir = await tempDir(t, "gl-inbox-");
+  let at = NOW, asked = 0; let release = () => {}; let gate: Promise<void> | null = null;
+  const gh = checkedApi({ accounts: async () => ["kai-dev"], graphqlAs: async () => { asked++; return { data: { viewer: { login: "kai-dev" }, rateLimit: { remaining: 10, limit: 5000, cost: 2, resetAt: new Date(NOW + 3_600_000).toISOString() }, open: { nodes: [] }, merged: { nodes: [] }, requested: { nodes: [] } } }; } });
+  const inbox = trackPersistence(dir, new PrInbox(deps({ dir, api: gh, now: () => at, gitlab: { hosts: () => [HOST], list: async () => { await gate; return { login: ME, prs: [], bodies: {} }; } } })));
+  await inbox.read({ wait: true });
+  const before = asked; gate = new Promise(r => { release = r; }); at += 120_000;
+  const v = await inbox.read({ fresh: true });
+  assert.equal(v.reading, true); assert.equal(v.waitUntil, NOW + 3_600_000);
+  release(); await inbox.read({ wait: true });
+  assert.equal(asked, before, "nothing was read from GitHub");
+});
+
 test("a GitLab host that fails keeps its last rows and says GitLab", async t => {
   const dir = await tempDir(t, "gl-inbox-");
   let fail = false; let at = NOW;
