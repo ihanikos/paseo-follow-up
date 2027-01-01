@@ -482,10 +482,13 @@ const CONDITION = /* @__PURE__ */ (() => new RegExp(String.raw`^${AND}(?:${[
 const GOES_ON = /^(?:(?:(?:and|but) )?(?:use|with)\b|otherwise\b|(?:thanks|thank you|please|ok(?:ay)?)$|(?:then |you can |please )*(?:start|begin|go ahead|go for it|do it)(?: (?:it|this|that))?$)/;
 /** Whether the part at `n` of a sentence puts a condition on the start. */
 const conditional = (said: readonly string[], n: number) => CONDITION.test(said[n]!.replace(YES_HEAD, "")) && (n + 1 >= said.length || GOES_ON.test(said[n + 1]!));
-/** What may open a condition. Too much for a yes, where a wrong hit loses it. */
-const MAY_WAIT = /^(?:(?:but|so|please|just|maybe|perhaps|and(?= (?:only|wait)\b)|only)\s+)*(?:if|once|when(?:ever)?|as (?:soon|long) as|unless|provided|assuming|after|until|till|in case|not (?:until|till|before|now|yet|today)|later|tomorrow|tonight|next week|wait)\b/;
-/** Whether a whole request for a new workspace may put one on it: "start a new workspace for ACME-12 unless Dana objects". "And send me the link once it's up" is a later step. Only for a question without options, where a card is what there was. */
-const waits = (message: string) => message.toLowerCase().split(/[.!?]\s+|\n+|[,;(\u2013\u2014]+|\s-\s|\s(?=but\s)/).map(p => p.trim()).some(p => [0, ...[...p.matchAll(/(?<!\b(?:before|by|from|for|not|don['\u2019]t)) /g)].map(m => m.index + 1)].some(at => MAY_WAIT.test(p.slice(at)) && !/ and (?:then )?(?:send|show|tell|let|ping|post|merge)\b/.test(p.slice(0, at)) && (!at || INTO_NEW.test(p.slice(0, at)) || asksForNewWorkspace(p.slice(0, at).replace(OPENER, "").trim()))));
+/** What may open a condition. Too much for a yes in the chat, where a wrong hit loses it. */
+const MAY_WAIT = /^(?:(?:but|so|please|just|maybe|perhaps|and(?= (?:only|wait|hold)\b)|only)\s+)*(?:if|once|when(?:ever)?|(?:as|so) (?:soon|long) as|unless|provided|providing|assuming|given|pending|subject to|on condition|the (?:moment|minute|day)|after(?! all\b)|until|till|in case|not (?:until|till|before|now|yet|today)|(?:for )?(?:later|tomorrow|tonight)|next (?:week|month|sprint)|(?:on|next) (?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:an?|\d+|a few|two) (?:minutes?|hours?|days?|weeks?)|at \d+|hold|(?:first,? )?wait)\b/;
+/** What comes later and is no start: "and send me the link once it's up", "then merge it once the checks pass". */
+const LATER_STEP = /(?:^| )(?:(?:and|then) )*(?:send|show|ping|post|merge|let (?:me|us) know|tell(?! (?:it|them|him|her)\b))\b(?!.* (?:start|begin)\b)/;
+/** Whether a typed answer may put a condition on the start: "yes unless Dana objects". Only for a question without options, where a card is what there was. */
+const waits = (message: string) => message.toLowerCase().split(/[.!?]\s+|\n+|[,;(\u2013\u2014]+|\s-\s|\s(?=but\s)/).map(p => p.replace(/[.!)]+$/, "").trim()).some(p => CONDITION.test(p)
+  || [0, ...[...p.matchAll(/(?<!\b(?:before|by|from|for|not|don['\u2019]t|and|then)) /g)].map(m => m.index + 1)].some(at => MAY_WAIT.test(p.slice(at)) && !LATER_STEP.test(p.slice(0, at))));
 /** "All set", "go with the old one", "go to the docs first": opens like a yes and is another answer. "Go with ACME-12" is a yes. */
 const OTHER_YES = /^(?:all (?:set|done|clear)\b|go (?:to|back|over|through(?! with)|without|with (?!(?:it|this|that|these|those|them|both|all|your|a new|the (?:new|recommended))\b))\b)/;
 /** One word that names an issue or a pull request, as typed or in lower case. */
@@ -668,8 +671,8 @@ export function decisionStart(d: AnsweredDecision, teams?: Teams): string[] | nu
   const own = words ? startApproval(words, d.question, teams) : null;
   // A yes was read part by part already (notYetAYes): "yes, and continue here with the review" is one.
   if (words !== null && (!own || own.via !== "yes" && staysHere(words))) return null;
-  // On a question without options a whole request waits for its condition too.
-  if (freeWords(d) && (plainlyAsks(words!) || INTO_NEW.test(words!)) && waits(words!)) return null;
+  // On a question without options whatever may be a condition is one.
+  if (freeWords(d) && waits(words!)) return null;
   // "yes" is the plain answer to any question, so it starts only what a picked "Yes" would, or what it says itself.
   if (own?.via === "yes" && !startsWork("yes", d.question, teams) && !INTO_NEW.test(words!)) return null;
   return own ? own.keys ?? (forOther(words, teams) ? [] : startKeys([d.question], teams)) : optionKeys(d.label, d.question, teams);
