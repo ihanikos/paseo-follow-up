@@ -245,6 +245,40 @@ async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: 
   finally { rpc.reply = reply; registered.forEach(r => r.remove()); resetAssistantHost(); refHost.set({ hosts: [], workspaces: [], titles: {} }); choose(true); }
 }
 
+test("with two hosts and with three, a PR is asked of the host that tracks it, before and after every host has its place", async () => {
+  // The copies as index.client.tsx makes them: each proves its host by its own workspaces alone (invariant 881).
+  const { createPaseoWorkspaces, HostWorkspaces } = await import("../client/home-data"), { registerSettingsCopy, useHostCopies } = await import("../client/settings-host");
+  const { usePrRpc, usePrsFleet, PrsFleetRouter } = await import("../client/prs-fleet"), { refHost } = await import("./support/native/plugin-client.mjs" as string), reply = rpc.reply;
+  const orders = (names: string[]): string[][] => names.length < 2 ? [names] : names.flatMap(n => orders(names.filter(x => x !== n)).map(rest => [n, ...rest]));
+  const rows = (n: string) => [0, 1].map(i => ({ kind: "workspace", key: `srv_${n}:${n}-${i}`, hostId: `srv_${n}`, id: `${n}-${i}`, name: `${n} ${i}`, title: `${n} ${i}` }));
+  for (const all of [["harbor", "kiln"], ["harbor", "kiln", "slate"]]) for (const names of orders(all)) for (const first of all) for (const mounted of all) {
+    const said = `${names.join(", ")} registered, ${first} loaded first, ${mounted} on screen`, asked: string[] = [], keyOf = (n: string) => `example/app#${142 + all.indexOf(n)}`;
+    const show = (from: string[]) => refHost.set({ hosts: all.map(n => ({ serverId: `srv_${n}`, label: n, status: "online" })), workspaces: from.flatMap(rows), titles: {} });
+    show([first]);
+    rpc.reply = async (_: string, i: { key?: string }) => { asked.push(`${i.key} on the screen's own copy`); return {}; };
+    const copies = names.map(n => {
+      const list = async (o: { page?: { limit?: number } } = {}) => ({ entries: rows(n).slice(0, o.page?.limit ?? 99), pageInfo: { nextCursor: null }, subscription: { release: async () => undefined } });
+      const paseo = createPaseoWorkspaces({ paseo: { workspaces: { subscribe: () => () => undefined, list, ref: () => ({ refresh: async () => null }) } } } as never);
+      const answer = async (c: { name: string }, i: { key?: string }) => { if (c.name === prInboxRpc.name) return { prs: all.map(x => ({ repo: "example/app", number: 142 + all.indexOf(x), ...(x === n ? { workspace: `${n}-0` } : {}) })), logins: ["dana"], seen: {}, sections: { custom: [], prefs: {} }, customKeys: {}, at: 1, error: null, waitUntil: null, outcomes: {}, boot: n }; asked.push(`${i.key} on ${n}`); return {}; };
+      return { n, paseo, copy: registerSettingsCopy({ workspaceIds: paseo.ids, subscribe: paseo.subscribe, knownHost: () => n === mounted ? `srv_${n}` : null, tracksPr: (k: string) => k === keyOf(n), open: () => undefined, rpc: answer } as never) };
+    });
+    let fleet: import("../client/prs-fleet").PrsFleet | null = null, placed: string[] = [], send!: (i: unknown) => Promise<unknown>;
+    const Calls = () => { send = usePrRpc(prDetailRpc as never) as never; return null; };
+    const Away = ({ on }: { on: boolean }) => { const list = useHostCopies({ key: copies.find(c => c.n === mounted)!.copy.key, hostId: `srv_${mounted}` }); placed = list.map(c => c.hostId).sort(); fleet = usePrsFleet(list, null);
+      return createElement(PrsFleetRouter, { ...(on ? { fleet, alone: list[0]?.hostId } : { fleet: null }), children: createElement(Calls, null) }); };
+    const draw = (on: boolean) => createElement("View", null, ...copies.map(c => createElement(HostWorkspaces, { key: c.n, paseo: c.paseo })), createElement(Away, { key: "page", on }));
+    const each = async (when: string) => { for (const n of all) { asked.length = 0; await send({ key: keyOf(n) }); assert.deepEqual(asked, [`${keyOf(n)} on ${n}`], `${said}: ${when}`); } };
+    let r!: Rendered; await act(async () => { r = create(draw(false)); });
+    try {
+      await each("before the other hosts loaded");
+      show(all); await act(async () => { await until(() => copies.every(c => c.paseo.ids().length > 0), `${said}: each copy's workspaces`); });
+      await act(async () => { r.update(draw(false)); }); await each("with every host's workspaces, off the page");
+      assert.deepEqual(placed, all.map(n => `srv_${n}`), `${said}: every host is in the merged list`);
+      await act(async () => { await fleet!.read({}); r.update(draw(true)); }); await each("on the merged page");
+    } finally { await act(async () => { r.unmount(); }); for (const c of copies) { c.copy.remove(); await c.paseo.stop(); } rpc.reply = reply; refHost.set({ hosts: [], workspaces: [], titles: {} }); }
+  }
+});
+
 test("every call about a PR is answered while any host is up, and an unsent review is where main has it", async () => {
   // On main the panel, a sheet and a preview ask the host the developer looks at (slate, up in every row), and the merged
   // page a host it lists (all up): each of these calls works there in every row, so each has to work here.

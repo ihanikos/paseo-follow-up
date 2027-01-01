@@ -162,7 +162,7 @@ export function noteLastKnownHost(id: string | null | undefined): void { if (id)
 /** Only a host a mounted surface named (never the route's, which is whichever host is on screen). */
 let noted: string | null = null;
 export const notedHost = (): string | null => noted;
-/** This copy's host as anything told it: a mounted surface, its place in the merged list, or its worker. */
+/** This copy's host as anything told it: a mounted surface, one of its own workspaces in the app's list, or its place in the merged list. */
 export const copyHost = (): string | null => noted ?? fleetHost;
 
 /** Registers what `name` keeps; read only when the client stops, the page hides or the app goes to the background. */
