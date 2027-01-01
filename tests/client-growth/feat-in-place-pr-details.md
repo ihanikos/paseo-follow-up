@@ -4,7 +4,7 @@ gzip: 7550
 The opt-in panel a pull request's details open in, beside what named them (client/pr-panel.tsx: docked, floating or a
 sheet; its placement in shared/pr-panel.ts), with the browser's Back, the return of scroll and focus, one panel for every
 host's copy, a brief's PR that reads its own workspace, the focus and the Esc it has over one of Paseo's dialogs, and calls that go to the PR's owner host from every surface, or to one that is up. It is loaded beside upstream's own PR dialog and page, which
-stay the default. Measured +22,145 raw / +8,699 gzip over 20f1ae442 on 2027-01-01, which is this file's numbers plus the
+stay the default. Measured +22,182 raw / +8,683 gzip over 20f1ae442 on 2027-01-01, which is this file's numbers plus the
 allowance, with 151 and 131 bytes to spare: a new base alone moves the gzip size by some hundred bytes.
 
 On e2c3e467 the same source lines measured +21,350 raw / +7,911 gzip, and +21,256 / +8,237 on this one. The 326 gzip bytes more are the minifier's: a new

@@ -267,6 +267,16 @@ for (const back of ["Undo", "it couldn't be sent"] as const) test(`a comment on 
   assert.deepEqual(await w.words(), back === "Undo" ? { "Why twelve?": "waits", "Is one right?": "waits" } : { "Why twelve?": "waits", "Is zero right?": "returned" });
 });
 
+for (const [what, mine, summary, shown] of [["only a verdict", [], "", []], ["only words", [], "Nice.", []], ["a comment", ["Why twelve?"], "", ["a"]]] as const) for (const meanwhile of ["the last comment of the draft went by itself", "the list read the PR closed"] as const) test(`Submit of ${what} waits its turn while ${meanwhile}: what was pressed goes, once`, async t => {
+  const h = hub(), g = h.g, gate = heldRead(h), w = worker(await tempDir(t, "one-"), h);
+  for (const body of mine) await w.act(add("a", body));
+  await w.act(add("b", "Is zero right?", { now: true, line: { ...LINE, line: 14 } })); gate.arm(); const going = w.timers.fire(); await gate.asked;
+  const submit = w.act({ key: KEY, op: "submit", event: "approve", summary, head: HEAD, shown: [...shown] }).then(() => "sent", e => (e as Error).message);
+  await new Promise(r => setImmediate(r)); if (meanwhile === "the list read the PR closed") await w.r.prune([KEY]);
+  gate.open(); await going; assert.equal(await submit, "sent"); await w.settled();
+  assert.deepEqual(out(g), [["COMMENT", "", ["Is zero right?"]], ["APPROVE", summary, [...mine]]]); assert.deepEqual(await w.words(), {});
+});
+
 for (const where of ["waits for Undo", "is on its way", "went"] as const) test(`pressed again on a page that still says "not sent yet" while the comment ${where}: GitHub gets it once`, async t => {
   const h = hub(), g = h.g, gate = heldRead(h), w = worker(await tempDir(t, "one-"), h), body = "Why twelve?";
   await w.act(add("a", body)); await w.act({ key: KEY, op: "send", id: "a" });

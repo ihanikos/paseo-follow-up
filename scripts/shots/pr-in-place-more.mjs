@@ -76,7 +76,8 @@ async function shots({ shoot, call, seeded, out }) {
       check(i < 5, "the Questions tab was never selected");
     }
     await visible(view.getByRole("link", { name: URL })).click(); await panel.waitFor(); await page.waitForTimeout(600);
-    check(await panel.evaluate(n => !n.closest('[aria-modal="true"], [data-follow-up-layer]')), "the PR is not docked in the view");
+    // Docked it ends at the window's edge; floating, over the page or inside the view, it leaves a gap there.
+    check(await panel.evaluate(n => !n.closest('[aria-modal="true"], [data-follow-up-layer]') && Math.abs(n.getBoundingClientRect().right - innerWidth) < 2), "the PR is not docked in the view");
     // The panel stands over the view's other column, where Activity is, so the row is opened with the keyboard.
     await visible(view.getByRole("button", { name: /Retry for 24 or 72 hours\?.*Open$/ })).focus(); await page.keyboard.press("Enter");
     const dialog = page.locator('[role="dialog"], [aria-modal="true"]').filter({ hasNot: page.getByTestId("follow-up-pr-panel"), has: page.getByRole("link", { name: URL }), visible: true }).last();
@@ -89,10 +90,11 @@ async function shots({ shoot, call, seeded, out }) {
     const esc = async what => { await page.keyboard.press("Escape"); await page.waitForTimeout(500); check(await panel.isVisible() && await dialog.isVisible(), `Esc for ${what} closed the PR or the dialog`); };
     const chosen = () => panel.locator("[data-on]").count(), preview = page.locator("[data-follow-pr-preview]").filter({ visible: true });
     await panel.getByRole("tab", { name: /^Files/ }).click(); await visible(panel.getByRole("radio", { name: /^All/ })).click();
-    const line = panel.locator("[data-write] [data-ln] [data-no]").first(); await line.waitFor({ timeout: 30_000 }); await page.waitForTimeout(600); await line.click(); await page.waitForTimeout(500);
-    const box = visible(panel.locator("textarea")); await box.waitFor({ timeout: 10_000 }); await box.click(); await page.keyboard.type("Why five?");
+    const line = panel.locator("[data-write] [data-ln] [data-no]").first(); await line.waitFor({ timeout: 30_000 }); await page.waitForTimeout(600);
+    const box = visible(panel.locator("textarea")), choose = async () => { await line.click(); await box.waitFor({ timeout: 10_000 }); await page.waitForTimeout(500); check(await chosen(), "no line is chosen"); };
+    await choose(); await panel.evaluate(n => n.focus()); await esc("the chosen lines"); await box.waitFor({ state: "hidden" }); check(!await chosen(), "Esc left the lines chosen");
+    await choose(); await box.click(); await page.keyboard.type("Why five?");
     check(await box.inputValue() === "Why five?", "a comment on a line can't be typed over the dialog"); await esc("the comment's box"); await box.waitFor({ state: "hidden" });
-    while (await chosen()) { const n = await chosen(); await esc("the chosen lines"); check(await chosen() < n, "Esc left the lines chosen"); }
     await visible(dialog.getByRole("link", { name: URL })).hover(); await preview.first().waitFor(); await esc("the link's preview"); await preview.first().waitFor({ state: "hidden" });
     await page.keyboard.press("Escape"); await panel.waitFor({ state: "hidden" }); await page.waitForTimeout(400);
     check(await dialog.isVisible(), "Esc for the PR closed the dialog under it too");

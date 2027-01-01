@@ -65,8 +65,8 @@ const subscribe = (f: () => void) => { listeners.add(f); return () => { listener
  * one took the other's Back.
  */
 type Shown = { href: string; shown(): boolean; end(): void };
-/** `stale`: the addresses a panel ended on, whose entry may still be there. */
-type Page = { open: Shown | null; leaving: { after?: () => void } | null; listening: boolean; stale: Set<string> };
+/** `stale`: the addresses a panel ended on, whose entry may still be there. `esc`: of the copy that had the last panel. */
+type Page = { esc?: () => boolean; open: Shown | null; leaving: { after?: () => void } | null; listening: boolean; stale: Set<string> };
 const PAGE = Symbol.for("paseo-follow-up.pr-panel");
 const page = (): Page => { const g = globalThis as Record<symbol, Page | undefined>; return (g[PAGE] ??= { open: null, leaving: null, listening: false, stale: new Set() }); };
 const own: Shown = { href: "", shown: () => shown(open?.beside()), end: () => { end()?.content.closed?.(); } };
@@ -75,7 +75,7 @@ const set = (next: Open | null) => {
   const p = page();
   // It leaves its surface (closed, or another surface took the panel): what the developer scrolled there stays.
   if (open && open.id !== next?.id) open.scrolls = open.scrolls.filter(s => !moved(s));
-  if (next && p.open !== own) { p.open?.end(); p.open = own; } else if (!next && p.open === own) p.open = null;
+  if (next && p.open !== own) { p.open?.end(); p.open = own; p.esc = esc; } else if (!next && p.open === own) p.open = null;
   open = next; listeners.forEach(f => f());
 };
 let node: El | null = null;
@@ -361,11 +361,14 @@ const hold = (e: { target: unknown }) => {
 /** The copy of an Esc on its way to the page, and whether it got here. */
 let sent: object | null = null, heard = false;
 /**
- * The app has Esc before any plugin and closes its top dialog on it. With a PR over that dialog the key goes out once
+ * The app closes its top dialog on Esc, and mostly hears the key before any plugin (Paseo 0.15 can hear it after the
+ * panel, which then has it as anywhere). With a PR over that dialog the key goes out once
  * more, past the app, which leaves an input method's keys alone: what is over the PR, a comment's box, chosen lines, a
- * recording, a field or the panel takes it as anywhere else. Nobody did: the dialog's own.
+ * recording, a field or the panel takes it as anywhere else. Nobody did: the dialog's own. Another host's copy can have
+ * the PR over this one's dialog, so the page says who is asked.
  */
-overDialog.esc = () => {
+overDialog.esc = () => !!page().esc?.();
+const esc = () => {
   const e = (globalThis as { event?: Parameters<typeof escape>[0] & { type: string } }).event;
   if (e?.type !== "keydown" || e.key !== "Escape") return false;
   if (sent || e.repeat && release) return true;
