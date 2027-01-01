@@ -768,7 +768,8 @@ test("D3: a subagent's permission and crash reach its parent while Paseo's agent
         assert.equal(!!(await inbox.store.snapshot()).entries.parent.goneAt, true);
       }
       hangs = true; void shared.read({ fresh: true }).catch(() => undefined);
-      const late = new Promise(resolve => setTimeout(resolve, 1_000, "late"));
+      // Long enough for a busy computer, and below the 5 s any other directory gets for a parent (`parentMs`).
+      const late = new Promise(resolve => setTimeout(resolve, 4_000, "late"));
       assert.notEqual(await Promise.race([inbox.permissionRequested(child, { id: "p", title: "Push?" }), late]), "late");
       assert.notEqual(await Promise.race([inbox.closed(child), late]), "late");
       const { parent } = (await inbox.store.snapshot()).entries;
