@@ -259,12 +259,13 @@ test("only a plain request starts a workspace without a plan to confirm", () => 
 test("a yes with a condition, or with another answer behind it, starts nothing, in the chat and on a card", () => {
   const ONE = "Should I start a new workspace for ACME-12?", TWO = "ACME-12 and ACME-14 have no workspace yet. Should I start a new workspace for each?";
   const asked = { message: "Start a new workspace for ACME-12", proposal: "" };
-  const card = (typed: string) => startApproval(answerMessage({ id: "Q1", title: ONE, options: [] } as never, typed));
+  const free = (typed: string) => startApproval(answerMessage({ id: "Q1", title: ONE, options: [] } as never, typed));
+  const card = (typed: string) => startApproval(answerMessage({ id: "Q1", title: ONE, options: [{ letter: "A", label: "Later" }] } as never, "other", typed));
   const picked = (label: string) => startApproval(briefAnswer("D1", ONE, "A", label));
   for (const m of ["Yes, but wait for Dana", "yes. Wait for Dana", "yes if the checks pass", "yes, if the checks pass", "sure \u2014 after the release", "yes, only if it's quick", "go ahead with ACME-12 once Dana is back",
     "start it when the checks pass", "sure, later", "yes maybe", "yes?", "go with the old one", "go to the docs first", "go over the open tasks", "all good, leave it", "all set", "ok, use the old one", "yes to the rename, no to the workspace",
     "ok, forget it", "do it here", "do it in here", "yes, in this workspace"]) {
-    assert.equal(startApproval(m, ONE), null, m); assert.equal(startAsk([{ message: m, proposal: ONE }]), null, m); assert.equal(card(m), null, m);
+    assert.equal(startApproval(m, ONE), null, m); assert.equal(startAsk([{ message: m, proposal: ONE }]), null, m); assert.equal(card(m), null, m); assert.equal(free(m), null, m);
     assert.equal(startAsk([{ message: m, proposal: "" }, asked]), null, `${m}: no older request stands behind it`);
   }
   for (const label of ["Yes, once the checks pass", "Yes, start it after the release", "Yes, but later"]) assert.equal(picked(label), null, label);
@@ -281,7 +282,7 @@ test("a yes with a condition, or with another answer behind it, starts nothing, 
     assert.ok(startApproval(m, ONE), m); assert.ok(startAsk([{ message: m, proposal: ONE }]), m); assert.ok(card(m), m);
   }
   for (const m of ["yes, once the checks pass, start it", "yes. If the checks pass", "yes, when I'm back", "yes, once CI is green", "yes, once Dana's back", "yes, after the review, thanks", "yes, once you're done here", "yes, after you finish this", "yes, once the checks pass, and use the small fixture", "yes, but not until Dana is back", "yes, after the release", "yes, as soon as Dana is back", "yes, unless the checks fail", "yes, tomorrow please", "yes, but not today", "yes, maybe", "yes, continue here", "yes, but no new workspace", "yes, use the old one", "yes, without a new workspace", "start it tomorrow"]) {
-    assert.equal(startApproval(m, ONE), null, m); assert.equal(startAsk([{ message: m, proposal: ONE }]), null, m); assert.equal(card(m), null, m);
+    assert.equal(startApproval(m, ONE), null, m); assert.equal(startAsk([{ message: m, proposal: ONE }]), null, m); assert.equal(card(m), null, m); assert.equal(free(m), null, m);
   }
   assert.ok(startApproval("yes, and continue here with the review", ONE));
   for (const label of ["Yes, before the release", "Yes, and once it's up send the link", "Yes, maybe with the newer model"]) assert.deepEqual(picked(label)?.keys, ["ACME-12"], label);
@@ -290,6 +291,21 @@ test("a yes with a condition, or with another answer behind it, starts nothing, 
   for (const m of ["all but ACME-14", "both, except for ACME-14"]) assert.equal(startApproval(m, TWO), null, m);
   assert.equal(startApproval("all but #14", "Should I start a new workspace for each of acme/app#12 and acme/app#14?"), null);
   assert.deepEqual(startApproval("sure, but not ACME-14", TWO)?.keys, ["ACME-12"]);
+});
+
+test("typed on a question: a request with a condition waits, and an instruction about here or a new workspace by name doesn't stop it", () => {
+  const starts = (title: string, typed: string, other = false) => !!startAsk([{ message: answerMessage({ id: "Q1", title, options: other ? [{ letter: "A", label: "Later" }] : [] } as never, other ? "other" : typed, other ? typed : undefined), proposal: "" }]);
+  const ONE = "Should I start a new workspace for ACME-12?", NEXT = "What next for ACME-12?";
+  for (const m of ["yes, start a new workspace for ACME-12 once the checks pass", "start a new workspace for ACME-12, after the release", "Start a new workspace for ACME-12 tomorrow", "start a new workspace for ACME-12 once the checks pass, and use the small fixture", "start a new workspace for ACME-12 unless Dana objects", "start a new workspace for ACME-12 once I say so", "start a new workspace for ACME-12 only if Dana agrees", "start a new workspace for ACME-12 as long as CI is green", "start a new workspace for ACME-12 whenever you are done here", "start a new workspace for ACME-12 in case the build fails", "start a new workspace for ACME-12 when you have time", "go ahead with ACME-12 in a new workspace once the checks pass", "go ahead with ACME-12 in a new workspace when I'm back", "go ahead with ACME-12 in a new workspace tomorrow", "start a new workspace for ACME-12, first wait for Dana", "start a new workspace for ACME-12 and let it begin once CI is green", "start a new workspace for ACME-12; maybe", "start a new workspace for ACME-12 and not before Monday", "start a new workspace for ACME-12 and not today", "open a new workspace for it once the checks pass", "yes, start a new workspace for it if CI is green", "start a new workspace for ACME-12 on Monday", "start a new workspace for ACME-12 pending the review"]) for (const q of [ONE, NEXT]) assert.equal(starts(q, m), false, m);
+  for (const m of ["yes, start a new workspace for ACME-12", "start a new workspace for ACME-12 before the release", "start a new workspace for ACME-12 and send me the link once it's up", "start a new workspace for ACME-12, and once the checks pass merge it", "start a new workspace for ACME-12, then merge it once the checks pass", "go ahead with ACME-12 in a new workspace"]) for (const q of [ONE, NEXT]) assert.equal(starts(q, m), true, `${q} ${m}`);
+  for (const other of [false, true]) {
+    for (const m of ["yes, and continue here with the review", "yes, and send it here", "yes, and keep the old workspace", "yes, and use the same branch"]) assert.equal(starts(ONE, m, other), true, m);
+    for (const m of ["yes, continue here", "yes, but do it here", "yes, in this workspace", "no new workspace", "do it here", "yes, and here", "yes, and in this workspace", "yes, and no new workspace"]) assert.equal(starts(ONE, m, other), false, m);
+  }
+  assert.equal(starts(NEXT, "yes"), false, "a bare yes to something else");
+  // Without options a yes waits for whatever may be a condition; under Something else and in the chat it is read as before.
+  for (const m of ["yes unless Dana objects", "yes, only if Dana agrees", "yes as long as CI is green", "yes on Monday", "do it unless Dana objects", "yes, send me the plan and start it once I say so", "yes, when you can", "yes. If it fails, tell me"]) assert.deepEqual([starts(ONE, m), starts(ONE, m, true), !!startApproval(m, ONE)], [false, true, true], m);
+  for (const m of ["yes", "yes please", "yes, start it", "yes, use the small fixture", "yes, before the release", "yes, and send me the link once it's up", "yes, then merge it once the checks pass", "yes, let me know when it's done"]) assert.equal(starts(ONE, m), true, m);
 });
 
 test("a request put off in the same message takes back an earlier one too", () => {

@@ -964,3 +964,13 @@ test("what is over leaves the permissions file by itself", async t => {
   now += 1_001;
   await until(async () => await rows() === 0);
 });
+
+test("a chat that can't be read back to an older press ends that one, and leaves a newer one", async t => {
+  const f = await pressed(t, [2]);
+  f.w.now = clock + 60_000; await f.run("gh pr close 2"); await answer(f, "Q2", "A", 60_000); await f.redo("Q2");
+  for (let i = 0; i < 1_300; i++) f.say("thanks", { at: clock + 1_000 + i });
+  assert.ok(await f.run(CLOSE_TWO), "there may be a no to the older one");
+  f.w.chat = [];
+  assert.equal(await f.run("gh pr close 2"), null, "the newer press stands");
+  assert.ok(await f.run(CLOSE), "the older one is over");
+});
