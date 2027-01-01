@@ -4,26 +4,16 @@ What changed in each version of Follow-up, newest first. Follow-up shows "What's
 
 ## 2.12.0 (2027-01-01)
 
-You can now review your pull requests without leaving Follow-up. The Assistant, commands and Settings got simpler too.
+You can now review your pull requests without leaving Follow-up.
 
-### Pull requests
-
-- **Reviews:** press **Review** on the Pull requests page to go through everything that waits for you. Comment on a line of code or suggest a change, approve or ask for changes, and the next one opens. Undo takes a review back for 8 seconds.
-
-### Assistant and agents
-
-- **Assistant:** one press on its card does what the card says, and it knows what you already answered. On Slack and Telegram, each decision is one short message with its own buttons.
+- **Reviews:** press **Review** to go through everything that waits for you. Comment on a line of code, suggest a change or approve, and the next one opens. Undo works for 8 seconds.
+- **Assistant:** one press on its card does what the card says. On Slack and Telegram, each decision is one short message with its own buttons.
 - **Commands:** when an agent asks you to run something, press **Run**. It runs right on the card, and the agent sees how it ended.
-- **What agents may do:** they ask before they merge, comment, add reviewers or mark a pull request ready, unless you allow it in Settings → Pull requests. They can also wait until one is approved, merged or live.
-
-### Settings and updates
-
+- **What agents may do:** they ask before they merge, comment or add reviewers, unless you allow it in Settings → Pull requests.
 - **Settings:** six shorter pages. GitHub, Slack, Telegram and your sources are together in Connections.
 - **Paseo 0.23:** summaries, link titles and the archive review can read closed chats again.
 
-Using Follow-up on several computers? Update it on every one: an older one can still take another's place in the app.
-
-If an earlier update switched off your sources, Needs you says so once, with a button to turn them on.
+On several computers? Update every one: an older Follow-up can still take another's place in the app.
 
 On 2.8.1 or older? Open Settings → Plugins in Paseo and press Update at Follow-up, once. After that, new versions come by themselves if its updates are set to install automatically.
 
