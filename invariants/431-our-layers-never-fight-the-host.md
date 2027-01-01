@@ -5,7 +5,8 @@
    own overlays (the plugin approval sheet, host dialogs and menus) pull focus back into themselves a microtask
    later. So while a Follow-up layer is open, a focus move to an element outside every Follow-up layer stops at the
    window (`yieldsFocus`, `holdLayer`) before the trap sees it: the host keeps what it takes, and Tab and nested
-   layers inside ours work as before. A popup that opens by itself (setup, What's new) waits while a host overlay is
+   layers inside ours work as before. One exception: a pull request open over a dialog of Paseo's takes the focus back from
+   it once each time it gets it, so two that pull never go on (`hold`, invariant 462.2). A popup that opens by itself (setup, What's new) waits while a host overlay is
    showing and steps aside while one opens over it (`hostOverlayUp`, `useHostOverlayClear`: a visible
    `aria-modal` element that isn't ours and holds no `LAYER_MARK`, re-read every `OVERLAY_POLL_MS` only while the popup
    wants to show). The fix is ours and needs no host change. 2026-12-13 (an outside report on Paseo 0.21.1 desktop):

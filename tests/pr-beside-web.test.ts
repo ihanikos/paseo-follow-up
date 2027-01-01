@@ -294,7 +294,7 @@ test("the open PR pressed again: its place, whether it is the same panel, what E
   });
 });
 
-test("over a dialog of Paseo's, the panel keeps the focus it is given, once each time, and has its Esc first", async () => {
+test("over a dialog of Paseo's, the panel keeps the focus it is given, once each time", async () => {
   await onPage(async (page, copy) => {
     const { panel } = await copy([], { left: 0, width: 400 }), field = control(undefined, [], true), theirs = control();
     // Paseo's dialog: a focus outside it goes back in, a microtask later.
@@ -306,17 +306,74 @@ test("over a dialog of Paseo's, the panel keeps the focus it is given, once each
     page.fire("focusin", { target: field }); await tick(); page.fire("focusin", { target: theirs }); assert.equal(field.focused, 1, "the developer went to the dialog");
     await pull(); assert.equal(field.focused, 2, "back in the panel: once more");
     page.drawn = []; await pull(); assert.equal(field.focused, 2, "no dialog: the focus goes where it goes");
-    // Paseo hears a key before any plugin and closes its top dialog: the page's own listeners never get that Esc.
-    let closed = 0; const change = panel.closesDialog(() => { closed++; }), g = globalThis as { event?: unknown };
-    const esc = (more: object = {}) => act(async () => { g.event = { type: "keydown", key: "Escape", target: theirs, preventDefault() {}, stopImmediatePropagation() {}, ...more }; try { change(false); } finally { delete g.event; } });
-    page.drawn = [dialog]; await esc({ target: Object.assign(control(undefined, [], true), { tagName: "TEXTAREA" }) }); assert.deepEqual([panel.prOpen(), closed], [true, 0], "typing in the panel: both stay");
-    page.fire("keyup", { key: "Escape", preventDefault() {} });
-    await esc(); assert.deepEqual([panel.prOpen(), closed], [false, 0], "the PR first");
-    await esc({ repeat: true }); assert.equal(closed, 0, "held down it does one thing");
-    page.fire("keyup", { key: "Escape", preventDefault() {} }); await tick(); await esc(); assert.equal(closed, 1, "then the dialog");
-    page.fire("pointerdown", { target: theirs }); await open(panel); await tick(); change(false); assert.deepEqual([panel.prOpen(), closed], [true, 2], "its own Close closes the dialog, with no Esc");
     await act(async () => { panel.closePanel(); });
   });
+});
+
+/**
+ * An Esc with a PR open over one of Paseo's dialogs. The app hears it first and closes its top dialog, so Follow-up's own
+ * (client/modal.tsx) asks the panel. `stays`: what is still open. `heard`: the page's own listeners got the key.
+ */
+type EscCase = { stays: ("PR" | "dialog")[]; heard: boolean; at?: "the PR's field" | "the dialog's field"; up?: "lines" | "recording" | "preview" | "picture"; under?: boolean; type?: string };
+const ESC_OVER: Record<string, EscCase> = {
+  "the PR has the focus": { stays: ["dialog"], heard: false },
+  "typing in the PR": { stays: ["PR", "dialog"], heard: true, at: "the PR's field" },
+  "lines of code chosen in the PR": { stays: ["PR", "dialog"], heard: true, up: "lines" },
+  "a recording in the PR": { stays: ["PR", "dialog"], heard: true, up: "recording" },
+  "a link's preview over the PR": { stays: ["PR", "dialog"], heard: true, up: "preview" },
+  "a picture over the PR": { stays: ["PR", "dialog"], heard: true, up: "picture" },
+  "typing in the dialog": { stays: ["PR"], heard: true, at: "the dialog's field" },
+  "the PR is under the dialog": { stays: ["PR"], heard: false, under: true },
+  "the dialog's Close": { stays: ["PR"], heard: false, type: "click" },
+};
+test("Esc with a PR over a dialog: what is over the PR or in it first, then the PR, then the dialog", async () => {
+  const { Modal } = await import("../client/modal"), g = globalThis as { event?: unknown; KeyboardEvent?: unknown };
+  class Key { defaultPrevented = false; stopped = false; isComposing = false; currentTarget: unknown = null; constructor(readonly type: string, o: object) { Object.assign(this, o); } preventDefault() { this.defaultPrevented = true; } stopImmediatePropagation() { this.stopped = true; } }
+  const had = g.KeyboardEvent; g.KeyboardEvent = Key;
+  // `app`: whether the app leaves an input method's keys alone, as Paseo does; one that doesn't asks its dialog again.
+  try { for (const app of [true, false]) for (const [what, c] of Object.entries(ESC_OVER)) await onPage(async (page, copy) => {
+    const cell = `${what}${app ? "" : ", an app that takes every Esc"}`, { panel } = await copy([], { left: 0, width: 400 }), link = control();
+    let dialog = true, heard = 0;
+    let r!: Rendered; await act(async () => { r = create(createElement(Modal, { title: "A question", open: true, onOpenChange: (next: boolean) => { dialog = next; } } as never)); });
+    const close = () => (r.root.findAll(n => n.type === "Modal")[0]!.props as { onRequestClose(): void }).onRequestClose();
+    const box = (own: boolean) => ({ as: own ? "[data-follow-up-layer]" : '[aria-modal="true"]', inPanel: false, made: ++page.layers, getClientRects: () => [1], contains: (n: unknown) => !own && n === link, closest: () => own ? {} : null, querySelectorAll: () => [] }) as never;
+    const first = c.under ? null : box(false);
+    page.fire("pointerdown", { target: c.under ? control({ left: 0, right: 390 }) : link }); await open(panel); await tick();
+    page.drawn = [...first ? [first] : [box(false)], ...c.up === "picture" ? [box(true)] : [], ...c.up === "recording" ? [{ as: "[data-dictating]", inPanel: true, getClientRects: () => [1] } as never] : []];
+    if (c.up === "lines") page.lines = 1;
+    if (c.up === "preview") panel.setPreviewing(link);
+    const target = Object.assign(control(undefined, [], c.at !== "the dialog's field"), c.at ? { tagName: "TEXTAREA" } : {}, { dispatchEvent: (e: Key) => {
+      e.currentTarget = globalThis; (e as { target?: unknown }).target = target;
+      if (!app) { g.event = e; close(); return true; }
+      assert.equal(e.isComposing, true, `${cell}: the app lets it by`);
+      for (const f of [...page.listeners.get("keydown")!]) { f(e as never); if (e.stopped) return !e.defaultPrevented; }
+      e.currentTarget = page.document; assert.equal(e.isComposing, false, `${cell}: an Esc like any other from there`); heard++;
+      if (c.up && c.up !== "picture") e.preventDefault();
+      return !e.defaultPrevented;
+    } });
+    const press = (repeat = false) => act(async () => { g.event = Object.assign(new Key(c.type ?? "keydown", { key: "Escape", repeat }), { target }); try { close(); } finally { delete g.event; } });
+    await press();
+    const stays = [...panel.prOpen() ? ["PR"] : [], ...dialog ? ["dialog"] : []];
+    // What listens on the page never hears an Esc that the app keeps to itself; the panel does all the same.
+    if (app || !["preview"].includes(c.up ?? "")) assert.deepEqual(stays, c.stays, cell);
+    if (app) assert.equal(heard, c.heard ? 1 : 0, `${cell}: heard`);
+    if (what === "the PR has the focus") {
+      await press(true); assert.equal(dialog, true, `${cell}: held down it does one thing`);
+      page.fire("keyup", { key: "Escape", preventDefault() {} }); await press(); assert.equal(dialog, false, `${cell}: then the dialog`);
+    }
+    page.lines = 0; panel.setPreviewing(null); await act(async () => { panel.closePanel(); r.unmount(); });
+  }); } finally { g.KeyboardEvent = had; }
+});
+
+test("every dialog of Paseo's in the client is client/modal.tsx's, which asks an open PR for its Esc", async () => {
+  const { readdir, readFile } = await import("node:fs/promises"), dir = new URL("../client/", import.meta.url), others: string[] = [];
+  // `AutoSheet`, a phone's sheet that opens by itself (setup, What's new): a phone draws a PR as a sheet of its own, never over that one with an Esc.
+  const own = ["modal.tsx", "layer.tsx"];
+  for (const f of (await readdir(dir, { recursive: true })).filter(f => /\.tsx?$/.test(f) && !own.includes(f))) {
+    const src = await readFile(new URL(f, dir), "utf8");
+    for (const m of src.matchAll(/(?:import|export)\s*(?:\{([^}]*)\}|\*[^;]*?)\s*from\s*"@getpaseo\/plugin\/client\/ui"/g)) if (m[1] ? /\bModal\b/.test(m[1]) : /\.Modal\b/.test(src)) others.push(f);
+  }
+  assert.deepEqual(others, [], "import Modal from ./modal instead");
 });
 
 test("a PR followed in the panel is the open one: pressed again it stays as it is, and the one before it is placed anew", async () => {

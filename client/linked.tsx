@@ -7,9 +7,9 @@ import { useCardsOn } from "./display-store";
 import { Platform, View, type TextInput as NativeTextInput } from "react-native";
 import { Pressable, Text } from "./text";
 import { RichText } from "./rich-text";
-import { closesDialog } from "./pr-panel";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { Icon, Modal, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { linkedIndexRpc, linkedItemsRpc, setLinkedItemsRpc, workspaceSpecRpc } from "../shared/contracts";
 import { runAction } from "./toast-store";
@@ -199,7 +199,7 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
   const gutter = sp.gutter + (compact ? 0 : 8);
   const quiet = { color: c.foregroundMuted, fontSize: 12, lineHeight: 17, fontWeight: "600" as const, fontVariant: ["tabular-nums" as const] };
 
-  return <Modal title="Linked" icon={<Icon name="Link" size={18} color={c.foregroundMuted} />} open={open} onOpenChange={closesDialog(onClose)}>
+  return <Modal title="Linked" icon={<Icon name="Link" size={18} color={c.foregroundMuted} />} open={open} onOpenChange={next => { if (!next) onClose(); }}>
     <Modal.Content contentContainerStyle={{ paddingHorizontal: 0, paddingTop: compact ? 4 : 8, paddingBottom: compact ? 16 : 20, gap: 0 }}>
       <View style={{ paddingHorizontal: gutter, paddingBottom: 10, gap: 6 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 34, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1,

@@ -9,7 +9,7 @@ import { openHomeRow } from "../ui-home.mjs";
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
 
-const PR = 2210, URL = `https://github.com/example/app/pull/${PR}`;
+const PR = 2201, URL = `https://github.com/example/app/pull/${PR}`;
 const TITLE = "Replay failed deliveries", PROMPT = "Replay the deliveries that failed over the weekend.", ASK = "Run the replay and type the endpoints";
 const OTHER = "Delivery retry window", OTHER_PROMPT = "Decide how long failed webhook deliveries retry.", QUESTION = "Retry for 24 or 72 hours?";
 
@@ -28,8 +28,6 @@ export default {
         options: [{ letter: "A", label: "Stop after 24 hours", consequence: "The queue stays short" }, { letter: "B", label: "Keep going for 72 hours", consequence: "Covers a weekend outage" }] }),
       kit.msg("One question on the retry window.")] },
   ],
-  pulls: () => ({ [PR]: { repo: "example/app", title: "Retry failed webhook deliveries with backoff", state: "OPEN", author: "dana-l", reviewers: ["ravi-k"],
-    checks: ["test", "lint"].map(name => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS" })) } }),
   run: ctx => shots(ctx),
 };
 
@@ -78,8 +76,7 @@ async function shots({ shoot, call, seeded, out }) {
       check(i < 5, "the Questions tab was never selected");
     }
     await visible(view.getByRole("link", { name: URL })).click(); await panel.waitFor(); await page.waitForTimeout(600);
-    const inView = () => page.evaluate(() => !![...document.querySelectorAll('[data-testid="follow-up-pr-panel"]')].find(n => n.getClientRects().length)?.closest('[data-testid^="follow-up-view-"], [aria-modal="true"], [data-follow-up-layer]')?.matches('[data-testid^="follow-up-view-"]'));
-    const docked = await inView();
+    check(await panel.evaluate(n => !n.closest('[aria-modal="true"], [data-follow-up-layer]')), "the PR is not docked in the view");
     // The panel stands over the view's other column, where Activity is, so the row is opened with the keyboard.
     await visible(view.getByRole("button", { name: /Retry for 24 or 72 hours\?.*Open$/ })).focus(); await page.keyboard.press("Enter");
     const dialog = page.locator('[role="dialog"], [aria-modal="true"]').filter({ hasNot: page.getByTestId("follow-up-pr-panel"), has: page.getByRole("link", { name: URL }), visible: true }).last();
@@ -88,11 +85,20 @@ async function shots({ shoot, call, seeded, out }) {
       return { panels: n.length, onTop: !!b && [0.2, 0.5, 0.8].every(y => n[0].contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height * y))), focus: n[0]?.contains(document.activeElement) }; });
     check(on.panels === 1 && on.onTop && on.focus, `the PR is not over the dialog it was pressed in: ${JSON.stringify(on)}`);
     await shoot.now("pr-in-place-dialog-open", page, "light");
+    // What is over the PR, or chosen in it, has Esc before the PR and the dialog, though Paseo hears the key first.
+    const esc = async what => { await page.keyboard.press("Escape"); await page.waitForTimeout(500); check(await panel.isVisible() && await dialog.isVisible(), `Esc for ${what} closed the PR or the dialog`); };
+    const chosen = () => panel.locator("[data-on]").count(), preview = page.locator("[data-follow-pr-preview]").filter({ visible: true });
+    await panel.getByRole("tab", { name: /^Files/ }).click(); await visible(panel.getByRole("radio", { name: /^All/ })).click();
+    const line = panel.locator("[data-write] [data-ln] [data-no]").first(); await line.waitFor({ timeout: 30_000 }); await page.waitForTimeout(600); await line.click(); await page.waitForTimeout(500);
+    const box = visible(panel.locator("textarea")); await box.waitFor({ timeout: 10_000 }); await box.click(); await page.keyboard.type("Why five?");
+    check(await box.inputValue() === "Why five?", "a comment on a line can't be typed over the dialog"); await esc("the comment's box"); await box.waitFor({ state: "hidden" });
+    while (await chosen()) { const n = await chosen(); await esc("the chosen lines"); check(await chosen() < n, "Esc left the lines chosen"); }
+    await visible(dialog.getByRole("link", { name: URL })).hover(); await preview.first().waitFor(); await esc("the link's preview"); await preview.first().waitFor({ state: "hidden" });
     await page.keyboard.press("Escape"); await panel.waitFor({ state: "hidden" }); await page.waitForTimeout(400);
     check(await dialog.isVisible(), "Esc for the PR closed the dialog under it too");
     const back = await page.evaluate(() => document.activeElement?.textContent ?? ""); check(back.includes(String(PR)), `the focus did not return to the link in the dialog: ${back}`);
     await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" });
-    results.push({ shot: "dialog", ok: true, docked, on });
+    results.push({ shot: "dialog", ok: true, on });
   }, { noWide: true });
   await fs.writeFile(join(out, "pr-in-place-more.json"), JSON.stringify(results, null, 2));
 }

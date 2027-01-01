@@ -2,6 +2,7 @@ import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRed
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Platform, View, useWindowDimensions } from "react-native";
 import { hostOverlayUp, Layer, layerRoot, type LayerNode } from "./layer";
+import { overDialog } from "./modal";
 import { PrLinkTheme, type PrRoom } from "./pr-link-seam";
 import { useTopInset, type Theme } from "./kit";
 import { isLight, raised } from "./theme";
@@ -162,7 +163,7 @@ export function openPanel(content: PanelContent): boolean {
   const sheet = content.own ?? sheetWindow();
   const from = { content, sheet, turn: ++turns, press: {}, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
   // Pressed outside what the panel stands beside (a dialog over the view): inside the view, or under that dialog, it would not be seen.
-  const away = !inside && !!opener?.isConnected && !!node && !beside()?.contains(opener) && (!!host.frame()?.contains(node) || !!(node.compareDocumentPosition(opener) & 4));
+  const away = !inside && !!opener?.isConnected && !!node && !beside()?.contains(opener) && !!(node.compareDocumentPosition(opener) & 4);
   const box = !!was && !away && was.host === host && was.sheet === sheet && !was.content.own === !content.own;
   if (box && inside) set({ ...was, ...from });
   else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, again: !!was && prOf(was) === prOf(from), host, beside, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
@@ -301,10 +302,10 @@ function popped(e: { stopImmediatePropagation(): void }) {
 
 /**
  * Another layer over the panel (a menu, a picture, Paseo's own dialog) takes Esc first. One that was up before the panel
- * (the popover or dialog it was opened from) is under it: layers join the end of the page as they open.
+ * (the popover or dialog it was opened from) is under it: layers join the end of the page as they open. `host`: Paseo's own only.
  */
-function covered(d: NonNullable<Win["document"]>): boolean {
-  return Array.from(d.querySelectorAll('[aria-modal="true"], [data-follow-up-layer]')).some(n => shown(n) && !n.contains(open?.opener) && !n.contains(node) && !node?.contains(n) && !!(node!.compareDocumentPosition(n) & 4));
+function covered(d: NonNullable<Win["document"]>, host = false): boolean {
+  return Array.from(d.querySelectorAll('[aria-modal="true"], [data-follow-up-layer]')).some(n => shown(n) && !(host && (n.closest("[data-follow-up-layer]") || n.querySelectorAll("[data-follow-up-layer]").length)) && !n.contains(open?.opener) && !n.contains(node) && !node?.contains(n) && !!(node!.compareDocumentPosition(n) & 4));
 }
 /** The Esc that something in the panel uses: it gets there, and no further. */
 let kept: unknown = null;
@@ -319,6 +320,7 @@ const eat = (e: { preventDefault(): void; stopImmediatePropagation(): void }) =>
 // plugin loads and closes its top popover on Esc, so there Esc ends both. Close and Back return to the popover.
 function escape(e: { key: string; repeat?: boolean; isComposing?: boolean; target: unknown; defaultPrevented: boolean; preventDefault(): void; stopImmediatePropagation(): void }) {
   if (e.key !== "Escape") return;
+  if (e === sent) heard = true;
   // One that something else took first is not the panel's: its repeats go on to the view, as without a panel.
   if (e.repeat) { if (release) eat(e); return; }
   // Another press of Esc, or the window losing focus, means that the last one's keyup went to another window.
@@ -330,7 +332,7 @@ function escape(e: { key: string; repeat?: boolean; isComposing?: boolean; targe
   const box = Array.from(d.querySelectorAll("[data-dictating]")).find(shown), inside = node!.contains(box ?? e.target);
   const on = e.target as El | null;
   // Lines of code chosen in the panel, or a comment's box open on them (client/line-press.ts): Esc ends those first.
-  const lines = !box && (inside || !on || on === d.body) && !!node!.querySelectorAll("[data-on]").length, used = lines || !!box || !!e.isComposing || !!on?.isContentEditable || !!on?.closest?.("[data-typing]") || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
+  const lines = !box && (inside || !on || on === d.body) && !!node!.querySelectorAll("[data-on]").length, used = lines || !!box || !!e.isComposing && e !== sent || !!on?.isContentEditable || !!on?.closest?.("[data-typing]") || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
   if (used && !inside && !lines) return;
   if (used) kept = e; else eat(e);
   // React Native Web's Modal (a question's dialog) closes on Esc's keyup: this Esc was the panel's.
@@ -351,20 +353,31 @@ const hold = (e: { target: unknown }) => {
   const at = e.target as El | null, back = had;
   had = null;
   if (node?.contains(at)) { had = at; setTimeout(() => { if (had === at) had = null; }); return; }
-  if (!back || returning || !hostOverlayUp() || covered(win()!.document!)) return;
+  if (!back || !hostOverlayUp()) return;
   taking = true;
   try { back.focus({ preventScroll: true }); } finally { taking = false; }
 };
 
+/** The copy of an Esc on its way to the page, and whether it got here. */
+let sent: object | null = null, heard = false;
 /**
- * `onOpenChange` of a dialog of Paseo's that a PR can be pressed in. The app's key handler has Esc before any plugin and
- * closes its top dialog on it, so the panel over that dialog takes that Esc here, as it does any other.
+ * The app has Esc before any plugin and closes its top dialog on it. With a PR over that dialog the key goes out once
+ * more, past the app, which leaves an input method's keys alone: what is over the PR, a comment's box, chosen lines, a
+ * recording, a field or the panel takes it as anywhere else. Nobody did: the dialog's own.
  */
-export const closesDialog = (close: () => void) => (next: boolean) => {
-  if (next) return;
+overDialog.esc = () => {
   const e = (globalThis as { event?: Parameters<typeof escape>[0] & { type: string } }).event;
-  if (e?.type === "keydown" && e.key === "Escape") { escape(e); if (release) return; }
-  close();
+  if (e?.type !== "keydown" || e.key !== "Escape") return false;
+  if (sent || e.repeat && release) return true;
+  const w = win()!, d = w.document!;
+  if (!shown(node) || covered(d, true)) return false;
+  const copy = new (globalThis as unknown as { KeyboardEvent: new (t: string, o: object) => Event }).KeyboardEvent("keydown", { key: e.key, repeat: e.repeat, bubbles: true, cancelable: true });
+  Object.defineProperty(copy, "isComposing", { get: () => copy.currentTarget === w });
+  sent = copy; heard = false;
+  const free = (e.target as EventTarget).dispatchEvent(copy);
+  sent = null;
+  if (!heard) escape(e);
+  return !free || !!release || !!e.repeat || covered(d);
 };
 
 // ---------- the surfaces ----------

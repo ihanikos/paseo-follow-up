@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import { confirmRemoval, dropRemoval, hideNow } from "./pending-removals";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
-import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Obligation, Workspace } from "../shared/model";
@@ -17,7 +18,6 @@ import { SkeletonText, Spinner, skeletonColor } from "./motion";
 import { useDetailPending } from "./workspace-data";
 import type { Colors } from "./theme";
 import { RichText } from "./rich-text";
-import { closesDialog } from "./pr-panel";
 import { runAction } from "./toasts";
 import { DeliveryGlyph } from "./messages";
 import { Field } from "./field";
@@ -215,7 +215,7 @@ function TaskRow({ row, w, theme, compact, open, onPress, openAgent, onSchedule,
 /** The developer's override: send this task to the agent now, or after its PRs merge or deploy (an agent tool too). */
 function ScheduleSheet({ o, w, theme, compact, onClose }: { o: Obligation | null; w: Workspace; theme: Theme; compact: boolean; onClose: () => void }) {
   const t = text(theme.colors);
-  return <Modal title="Send on a schedule" icon={<Icon name="Clock" size={18} color={theme.colors.foreground} />} open={!!o} onOpenChange={closesDialog(onClose)}>
+  return <Modal title="Send on a schedule" icon={<Icon name="Clock" size={18} color={theme.colors.foreground} />} open={!!o} onOpenChange={next => { if (!next) onClose(); }}>
     <Modal.Content contentContainerStyle={{ padding: compact ? 16 : 20, gap: 14 }}>
       {o && <>
         <RichText selectable style={[t.title, { fontSize: 16, lineHeight: 22 }]}>{o.title}</RichText>
@@ -230,7 +230,7 @@ function ScheduleSheet({ o, w, theme, compact, onClose }: { o: Obligation | null
  * waived, the other tasks stay open, and no agent gets a message (an agent tool too: waive_task).
  */
 export function NotNeededSheet({ o, w, theme, compact, onClose }: { o: Obligation | null; w: Workspace; theme: Theme; compact: boolean; onClose: () => void }) {
-  return <Modal title="Not needed" icon={<Icon name="CircleSlash" size={18} color={theme.colors.foreground} />} open={!!o} onOpenChange={closesDialog(onClose)}>
+  return <Modal title="Not needed" icon={<Icon name="CircleSlash" size={18} color={theme.colors.foreground} />} open={!!o} onOpenChange={next => { if (!next) onClose(); }}>
     {/* Mounted only while open, so a closed sheet costs the card no hooks (the panel draws before its client is ready). */}
     {/* Keyed by the task only: a refresh that brings a new revision keeps the typed reason (the body says it changed). */}
     {o && <NotNeededBody key={o.id} o={o} w={w} theme={theme} compact={compact} onClose={onClose} />}

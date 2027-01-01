@@ -45,7 +45,7 @@ import { RowMenu, useRowMenuTrigger, type DomNode, type MenuAnchor, type RowMenu
 import { copyPrLink, copyStack, runPrAction, runSectionAction } from "./row-actions";
 import { realPrError } from "../shared/pr-error";
 import { applySectionOp, checkSection, filtersChanged, SECTION_WORDS, sectionMenu, sectionTally, type SectionOp } from "../shared/pr-sections";
-import { Modal } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { DialogFrame } from "./dialog-frame";
 import { dismissToast, pushToast, runAction, updateToast } from "./toast-store";
 import { ToastHost } from "./toasts";

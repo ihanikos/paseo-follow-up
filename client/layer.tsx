@@ -15,7 +15,7 @@ import { LabelHost } from "./label-tip";
  * So a Follow-up layer never takes focus back from something outside it: while one is open, a focus move to an element
  * outside every Follow-up layer stops at the window (`yieldsFocus`), before react-native-web's document listener sees
  * it. Tab still wraps inside our layer (the trap's own brackets are inside it), and nested Follow-up layers still stack.
- * The host keeps whatever it takes. Opening is the other half: a popup that opens by itself waits while a host overlay
+ * The host keeps whatever it takes, but for a pull request open over its dialog (`hold`, client/pr-panel.tsx). Opening is the other half: a popup that opens by itself waits while a host overlay
  * is up (`useHostOverlayClear`).
  */
 export function Layer({ visible = true, animationType = "fade", onRequestClose, statusBarTranslucent, children }: {

@@ -13,7 +13,8 @@ import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 
 import { Platform, View, type StyleProp, type TextStyle } from "react-native";
 import { Pressable, Text } from "./text";
 import { TextRole } from "./type-scale";
-import { Icon, Modal, copyText } from "@getpaseo/plugin/client/ui";
+import { Icon, copyText } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import type { ContextRequest } from "../shared/catch-up";
 import { ANSWER_LINES, HISTORY_FILTERS, askingLine, clampsAnswer, askingNow, questionCounts, questionHistory, questionOutcome, searchQuestionHistory, questionSource, unreadAnswer, unreadAnswers, type HistoryFilter, type QuestionAction } from "../shared/your-questions";
 import { ago } from "../shared/attention";
