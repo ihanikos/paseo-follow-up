@@ -9,4 +9,4 @@
    `~/.claude/settings.json` and `~/.codex/config.toml` with its samples. Guarded by
    `tests/tests-write-only-in-their-own-home.test.ts` (a syntax-tree scan of every file under `tests/`, with sources
    it must find and must allow) and `tests/tests-have-their-own-home.test.ts` (the preload, and that file run directly
-   on a stand-in home). What the scan can't see is listed in `tests/support/home-write-guard.ts` and docs/testing.md.
+   on a stand-in home). The scan's main limits are listed in `tests/support/home-write-guard.ts` and docs/testing.md.
