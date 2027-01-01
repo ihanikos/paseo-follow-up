@@ -6,7 +6,8 @@ import { archiveConfirm, flatItems, isMenuKey, laterChoices, RELEASE_TAIL_MS, sh
 import { snoozeUntil } from "../shared/inbox";
 import type { NeedItem } from "../shared/attention";
 import type { ArchiveFacts } from "../shared/row-menu";
-import { AGENT_TOOLS } from "../server/agent-actions";
+import { AGENT_TOOLS, controlWorkspace } from "../server/agent-actions";
+import { listEntry, listEntrySchema } from "../shared/list";
 import { pr, snapshot, workspace } from "./fixtures";
 
 /**
@@ -63,8 +64,14 @@ test("copy, Summary, main agent and Stop following", () => {
   const tidy = rowMenu({ ...base, w: workspace({ prs }) }).find(x => x.key === "tidy")!.items;
   assert.deepEqual(tidy.map(i => i.key), ["copy_name", "copy_id", "copy_branch", "rename_ai", "rewrite_summary", "stop_following"]);
   assert.ok(tidy.find(i => i.key === "stop_following")!.confirm, "Stop following asks first");
-  const other = rowMenu({ ...base, s: { ...s, agentId: "a2", agent: "Reviewer" } }).find(x => x.key === "tidy")!.items;
+  const roots = workspace({ contributorAgentIds: ["a2"] }), makeMain = (w: RowMenuInput["w"], agentId: string) => flatItems(rowMenu({ ...base, w, s: { ...s, agentId, agent: "Reviewer" } })).some(i => i.action === "make_main");
+  const other = rowMenu({ ...base, w: roots, s: { ...s, agentId: "a2", agent: "Reviewer" } }).find(x => x.key === "tidy")!.items;
   assert.ok(other.some(i => i.action === "make_main" && i.arg === "a2" && i.label === "Make Reviewer the main agent…" && !!i.confirm), "handing over the main role asks first");
+  for (const w of [roots, listEntrySchema.parse(listEntry(roots))]) for (const [id, offered] of [["a2", true], ["child", false]] as const) {
+    assert.equal(makeMain(w as RowMenuInput["w"], id), offered, `${id}: offered to another root agent alone, from the whole record and the list's`);
+    const change = () => controlWorkspace({ workspaces: [structuredClone(roots)] } as never, { workspaceId: roots.id, mainAgentId: id });
+    if (offered) assert.equal(change().mainAgentId, id); else assert.throws(change, /isn't one of this workspace's root agents/);
+  }
   assert.ok(!rowMenu({ ...base, s: { ...s, agentId: "main-agent", agent: "Main" } }).find(x => x.key === "tidy")!.items.some(i => i.action === "make_main"), "already main");
   assert.ok(!flatItems(rowMenu({ ...base, w: workspace({ enable_tracking: false }) })).some(i => i.action === "stop_following"));
   assert.ok(!flatItems(rowMenu({ ...base, canAsk: false })).some(i => i.action === "ask_overseer"));
