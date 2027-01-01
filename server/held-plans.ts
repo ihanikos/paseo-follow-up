@@ -1,5 +1,6 @@
 import type { AskedStarts, RequestUse } from "./open-requests";
 import { randomUUID } from "node:crypto";
+import { types } from "node:util";
 import { z } from "zod";
 import { DEVELOPER, type Actor } from "../shared/actor";
 import { clipText } from "../shared/clip-text";
@@ -12,6 +13,7 @@ import { errorText, refusalOf } from "../shared/errors";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
 import { CHAT_FAILED, QUESTION_ASK_TITLE_MAX, withoutReason, closeAsk, closedBecause, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
 import { actedLine, actIds, actOption, actSign, actUnder, dropActs, isActing, NotWhole, onePlanOneAct, pressActs, sendsOf, type CardAct, type FrozenAct } from "./card-acts";
+import { detach } from "./cow";
 import { CHECK_MS, CheckTookTooLong, checked, type DispatchInput } from "./dispatch";
 
 /**
@@ -100,23 +102,33 @@ export const withoutPlans = <Q extends Partial<Pick<Question, "plans" | "acts" |
 };
 
 /**
- * a-card-is-sent-as-it-can-be-pressed: whatever leaves the worker (an RPC's answer to the app or to an agent, a feed's push), with
- * every question in it as `withoutPlans` makes it. The same object when it holds none, so an ordinary answer is never copied.
+ * a-card-is-sent-as-it-can-be-pressed, an-answer-is-plain-data: whatever leaves the worker (an RPC's answer to the app or to an
+ * agent, a feed's push), with every question in it as `withoutPlans` makes it and every part of a store's draft as plain data
+ * (`drafted` hears of each). The same object when it holds neither, so an ordinary answer is never copied.
  */
-export function leaving<T>(value: T): T {
+export function leaving<T>(value: T, drafted?: () => void): T {
   if (value === null || typeof value !== "object") return value;
+  // First: Paseo sends an answer by structured clone, which throws on a Proxy, and that ends the whole worker.
+  if (types.isProxy(value)) { drafted?.(); return leaving(detach(value)); }
   if (Array.isArray(value)) {
     let out: unknown[] | null = null;
-    for (let i = 0; i < value.length; i++) { const v = leaving(value[i]); if (v !== value[i]) (out ??= value.slice())[i] = v; }
+    for (let i = 0; i < value.length; i++) { const v = leaving(value[i], drafted); if (v !== value[i]) (out ??= value.slice())[i] = v; }
     return (out ?? value) as T;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) return value;
-  const from = value as Record<string, unknown>;
-  if (Array.isArray(from.options) && ("acts" in from || "plans" in from)) return withoutPlans(from as Partial<Question>) as T;
+  const given = value as Record<string, unknown>;
+  const from = Array.isArray(given.options) && ("acts" in given || "plans" in given) ? withoutPlans(given as Partial<Question>) as Record<string, unknown> : given;
   let out: Record<string, unknown> | null = null;
-  for (const key of Object.keys(from)) { const v = leaving(from[key]); if (v !== from[key]) (out ??= { ...from })[key] = v; }
-  return (out ?? value) as T;
+  for (const key of Object.keys(from)) { const v = leaving(from[key], drafted); if (v !== from[key]) (out ??= { ...from })[key] = v; }
+  return (out ?? from) as T;
+}
+/** `leaving` for the RPC or feed `name`. A draft in it is a fault of that one, so the log names it, and nothing of what it held. */
+export function leavingFrom<T>(name: string, value: T): T {
+  let held = false;
+  const out = leaving(value, () => { held = true; });
+  if (held) console.warn(`[follow-up] ${name} answered with a part of the store's draft; it was sent as plain data`);
+  return out;
 }
 
 // ---------- the card's words ----------
