@@ -58,7 +58,7 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
   const tails = async (_key: string, want: readonly string[]): Promise<Tails> => {
     const wait = w.wait; if (wait) { w.wait = null; w.waits++; await wait; }
     w.reads++; if (w.downAfter !== null && w.downAfter-- <= 0) { w.down = true; w.downAfter = null; } if (w.down) throw new Error("GitHub is down");
-    return { open: w.open, threads: new Map(want.flatMap(id => { const x = w.threads.get(id); return x && !x.gone ? [[id, { resolved: x.resolved, canReply: true, canResolve: true, comments: structuredClone(x.comments) }] as const] : []; })) };
+    return { open: w.open, threads: new Map(want.flatMap(id => { const x = w.threads.get(id); return x && !x.gone ? [[id, { resolved: x.resolved, canReply: true, canResolve: true, comments: x.comments.map(c => ({ ...c, own: c.author === "sam" })) }] as const] : []; })) };
   };
   const seen = new Map<string, string>([...w.threads].map(([id, x]) => [id, x.comments.at(-1)!.id]));
   const make = () => new PrAnswers({ directory: dir, store, now: () => w.now, mode: async () => "work-around", asked: (_c, _w, q) => { w.asked.push(q.id); }, log: l => { throw new Error(l); },
@@ -75,7 +75,7 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
   const any = z.any(), bridge = rpcBridge(new Map<string, any>([["follow.pr-thread-plan", { input: any, run: (i: any) => ({ where: `on ${i.thread}`, action: i.action, newest: w.threads.get(i.thread)?.long ? w.threads.get(i.thread)!.comments.at(-1)!.id : seen.get(i.thread), resolved: !!w.threads.get(i.thread)?.resolved }) }], ["follow.pr-thread", { input: any, run: (i: any) => act(i.thread, i.action, i.body) }]]), () => ({}));
   const gate = new StepGate({ assistant: async () => !!o.assistant, holder: async () => o.assistant ? (await store.snapshot()).assistant! : (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, workflow: async repo => workflowFor(w.config, repo, ["sam"]).workflow, mine: async () => w.mine, answers: { prepare: (...a) => answers.prepare(...a), use: (...a) => answers.use(...a), unused: (...a) => answers.unused(...a), direct: (...a) => answers.direct(...a), done: (...a) => answers.done(...a), newest: (...a) => answers.newest(...a) }, allows: async () => w.allows,
     family: async () => { const holder = (await store.snapshot()).workspaces[0]!; return w.above.map(agent => ({ agent, holder })); },
-    word: (c, a, work, as) => word.run(c, a, work, as), freeze: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now });
+    saidNo: (...a) => word.saidNo(...a), word: (c, a, work, as) => word.run(c, a, work, as), freeze: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now });
   const context: Pick<StepContext, "saved" | "into"> = { saved: () => [], into: async () => null };
   const agent = new AgentActions({ store, rpc: bridge, now: () => w.now, prActions: {} as never, engine: {} as never, inbox: { list: async () => ({ enabled: true, rows: [] }), act: async () => ({ results: [] }), noteAction: async () => undefined },
     ...(o.assistant ? { theirWord: { applies: async () => true, run: (...a: Parameters<TheirWord["run"]>) => word.run(...a), workspace: async (id: string) => ({ title: id, url: null }), mergeLabels: async () => null } } : {}),
@@ -226,7 +226,7 @@ test("an answer nobody knows the fate of never blocks its thread: two minutes la
   assert.match((await k.reply("T1", "That too.")).why!, /Somebody wrote in this thread since you read it/);
   k.seen.set("T1", k.w.threads.get("T1")!.comments.at(-1)!.id); assert.equal((await k.reply("T1", "That too.")).prepared, true);
   // Answered another way: that one goes too.
-  const m = await lost(t); await m.answers().done(KEY, "T1"); assert.doesNotMatch(await m.file(), /Renamed T1/);
+  const m = await lost(t); await m.answers().done(KEY, "T1", "reply"); assert.doesNotMatch(await m.file(), /Renamed T1/);
 });
 
 test("\"Not sent\" only when GitHub refused it and it isn't there: a timeout, or something that went wrong, isn't known", async t => {
@@ -686,6 +686,44 @@ test("the other way round: a press while the agent's own answer goes out writes 
   const out = again(); await first.reached; const press = f.press(q.id); await new Promise(r => setImmediate(r)); first.go();
   await out; await press;
   assert.equal(f.w.sent.filter(x => x.startsWith("T1: ")).length, 1, f.w.sent.join()); assert.deepEqual(await f.open(), []);
+});
+
+test("a press that comes while the agent's own answer goes out does what is left, whichever is written down first", async t => {
+  for (const order of ["the press has read its answers", "the agent's is written down"] as const) {
+    const f = await world(t, { threads: 1 });
+    await f.reply("T1"); await f.resolve("T1"); await f.end(); const q = await f.card(), again = await f.plans("pr_reply", { key: KEY, thread: "T1", body: "Renamed T1." });
+    f.w.config = picked("agent"); const first = held(), noted = held(), read = held(), answers = f.answers(), plan = answers.plan.bind(answers), done = answers.done.bind(answers);
+    f.w.during = first.wait;
+    answers.plan = async args => { if (order === "the agent's is written down") { read.go(); await noted.wait(); return plan(args); } const now = await plan(args); read.go(); await noted.wait(); return now; };
+    answers.done = async (...a) => { await read.wait(); await done(...a); noted.go(); };
+    const out = again(); await first.reached; const press = f.press(q.id); first.go();
+    await out; await press;
+    assert.deepEqual(f.w.sent, ["T1: Renamed T1.", "T1 resolved"], order); assert.deepEqual((await f.open()).map(x => x.title), [], order);
+    assert.doesNotMatch(actsOf((await f.questions()).find(x => x.id === q.id)!)[0]!.outcome!, /Not done/, order);
+  }
+});
+
+test("the agent's own answer closed the card before the press was saved: the press hears that the thread isn't resolved", async t => {
+  for (const resolves of [true, false]) {
+    const f = await world(t, { threads: 1 });
+    await f.reply("T1"); if (resolves) await f.resolve("T1"); await f.end(); const q = await f.card(), again = await f.plans("pr_reply", { key: KEY, thread: "T1", body: "Renamed T1." });
+    f.w.config = picked("agent"); await again();
+    await assert.rejects(f.press(q.id), resolves ? /Answered already, without resolving the thread\./ : /Answered already\.$/);
+    assert.deepEqual([f.w.sent, await f.open()], [["T1: Renamed T1."], []]);
+  }
+});
+
+test("a press resolves only what it asked for, and the same words from somebody else are not its answer", async t => {
+  // No resolve on the card: the answer is there already, and that is all.
+  const f = await world(t, { threads: 1 });
+  await f.reply("T1"); await f.end(); const q = await f.card();
+  f.w.threads.get("T1")!.comments.push({ id: "own", author: "sam", body: "Renamed T1.", at: f.w.now });
+  await f.press(q.id); assert.deepEqual([f.w.sent, await f.open()], [[], []]);
+  const g = await world(t, { threads: 1 });
+  await g.reply("T1"); await g.resolve("T1"); await g.end(); const card = await g.card();
+  g.w.threads.get("T1")!.comments.push({ id: "theirs", author: "dana", body: "Renamed T1.", at: g.w.now });
+  await g.press(card.id); assert.deepEqual([g.w.sent, g.w.threads.get("T1")!.resolved], [[], false]);
+  assert.match((await g.card()).background!, /part1\.ts:1: Not sent\. Somebody wrote in the thread after it was prepared\./);
 });
 
 test("each answer of a press is held against its thread right before it goes, not as it was when the press began", async t => {

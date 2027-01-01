@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { coveredBy, type Act, type Known, type Said, type Target } from "../server/their-word";
+import { coveredBy as coversOf, type Act, type Known, type Said, type Target } from "../server/their-word";
+
+/** The signs people type for the apostrophe in "don't": each sentence below counts the same with any of them. */
+const SIGNS = ["\u2019", "\u2018", "\u02bc", "\u00b4", "`"], others = (text: string) => /\p{L}'\p{L}/u.test(text) ? SIGNS.map(s => text.replace(/(?<=\p{L})'(?=\p{L})/gu, s)) : [];
+const coveredBy: typeof coversOf = (said, act, known) => {
+  const found = coversOf(said, act, known);
+  for (const i of SIGNS.keys()) if (said.some(m => others(m.text).length)) assert.deepEqual(coversOf(said.map(m => ({ ...m, text: others(m.text)[i] ?? m.text })), act, known), found, said.map(m => others(m.text)[i] ?? m.text).join(" / "));
+  return found;
+};
 
 // the-assistant-acts-on-their-word: what counts as the developer saying it. Invented data only.
 
@@ -45,6 +53,17 @@ test("when it's ready is not now, and now is not when it's ready", () => {
     assert.deepEqual(by(say(text), merge(12)), [null], text);
   }
   assert.deepEqual(by(say("merge #12"), ready), [null]);
+});
+
+test("a yes to closing it for a reason is one for that reason", () => {
+  const close = (reason?: Act["reason"], of?: number): Act => ({ verb: "close", targets: [pr(12)], ...(reason ? { reason } : {}), ...(of ? { of } : {}) }), card = (before: string): Said[] => [{ id: "m1", text: "yes", before, card: true } as Said];
+  const PLANNED = "Close acme/app#12 as not planned?", TWICE = `${PLANNED}\nShall I close acme/app#12 as not planned?`, DUP = "Close acme/app#12 as a duplicate of #14?";
+  for (const said of [say("yes", PLANNED), card(TWICE)]) assert.deepEqual([close("not_planned"), close("completed"), close()].map(a => by(said, a)), [["m1"], [null], [null]]);
+  for (const said of [say("yes", DUP), card(`${DUP}\n${DUP.replace("Close", "Shall I close")}`)]) assert.deepEqual([close("duplicate", 14), close("duplicate", 13), close("completed")].map(a => by(said, a)), [[null], [null], [null]], "two are named, so it takes their own words");
+  assert.deepEqual(by(say("yes", "Close acme/app#12?"), close()), ["m1"]);
+  assert.deepEqual(by(say("yes", "Close acme/app#12?"), close("not_planned")), ["m1"], "the question gave none");
+  const PLAIN = card("Close acme/app#12?\nShall I close it?");
+  assert.deepEqual([close(), close("completed"), close("not_planned"), close("duplicate"), close("duplicate", 14)].map(a => by(PLAIN, a)), [["m1"], ["m1"], [null], [null], [null]], "a card that gave none");
 });
 
 test("it, them or a yes counts only when the Assistant's last message named exactly that", () => {

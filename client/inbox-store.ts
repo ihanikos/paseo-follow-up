@@ -13,6 +13,8 @@ import { subscribeDisplay } from "./display-store";
 import { onVisible, whileVisible } from "./visibility";
 import { createDoneWindows } from "./done-windows";
 import { recallLastKnown, registerLastKnown } from "./last-known";
+import { textNow } from "./i18n";
+import { tellError } from "./toast-store";
 
 type List = RpcOutput<typeof inboxListRpc>;
 /**
@@ -22,6 +24,8 @@ type List = RpcOutput<typeof inboxListRpc>;
 export type Recent = { agentIds: string[]; label: string; at: number; batch: boolean } & ({ kind: "sign_off" } | { kind: "later"; until: string; prev: Record<string, InboxRow["snooze"]> }
   /** A workspace's own Later (no agent flag): `restore` puts back the workspace snooze it replaced. */
   | { kind: "later_ws"; until: string; restore: () => Promise<void>; /** The Home row's key, where focus goes after Undo. */ key?: string });
+/** `seqs`: of the rows that were on screen, for an agent this store holds no row of yet. */
+type SignOffOptions = { muteTurn?: boolean; seqs?: Readonly<Record<string, number>> };
 /**
  * The backstop poll. Changes arrive sooner by push: an agent's status or attention changing in Paseo's agent stream
  * calls `nudge` (1.4.0). Nothing polls while the app is hidden; it refreshes once on return.
@@ -49,6 +53,8 @@ export function createInboxStore(client: PluginClientContext) {
   /** Agents with a sign-off or snooze on the wire. A second identical click (or a double-mounted popover) is dropped. */
   const inflight = new Set<string>();
   let pending: { agentId: string; seq: number }[] = [];
+  /** Sign-offs still waiting when their rows were taken back: sent once this host's own list names their agent. */
+  let aside: { agentId: string; seq: number }[] = [];
   let cameBack: string[] = [];
   let recent: Recent | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -66,7 +72,8 @@ export function createInboxStore(client: PluginClientContext) {
   // its etag, so the first read is never answered "unchanged" against it; the feed's first event replaces it.
   // On the phone the records arrive a moment later (invariant 873): drawn then, unless the worker answered first.
   const seedKept = (kept: List) => { data = { ...kept, etag: undefined }; setHandedBackPrs(kept.handedBack ?? []); };
-  const recalled = recallLastKnown("inbox", inboxListRpc.output, kept => { if (stopped || data) return; seedKept(kept); fed(); });
+  const recalled = recallLastKnown("inbox", inboxListRpc.output, kept => { if (stopped || data) return; seedKept(kept); fed(); },
+    () => { if (stopped || heard) return; data = null; shown = null; aside = [...aside, ...pending]; pending = []; setHandedBackPrs([]); fed(); });
   if (recalled.value) seedKept(recalled.value);
   const offKeep = registerLastKnown("inbox", () => data ? { ...data, etag: undefined, unchanged: undefined } : null);
 
@@ -79,6 +86,7 @@ export function createInboxStore(client: PluginClientContext) {
     try {
       const result = await act({ action: "sign_off", agentIds: queued.map(p => p.agentId), seqs: Object.fromEntries(queued.map(p => [p.agentId, p.seq])) });
       cameBack = [...cameBack, ...result.results.filter(r => r.cameBack).map(r => r.agentId)];
+      refuse(result.results, "read");
     } catch (error) { pending = [...queued, ...pending]; throw error; }
   };
   /** Stop followings in flight whose agents this inbox has had a row of. */
@@ -89,6 +97,11 @@ export function createInboxStore(client: PluginClientContext) {
       // Remembered before the rows change: only an inbox that had a Stop following's agents settles it (another host's never had them).
       const patches = pendingPatches();
       held = new Set([...held, ...heldFollows(patches, [...data?.rows ?? [], ...next.rows])].filter(k => k in patches));
+      if (aside.length) {
+        const ours = aside.filter(p => next.rows.some(r => r.agentId === p.agentId));
+        dropRecent(aside.filter(p => !ours.includes(p)).map(p => p.agentId));
+        pending = [...pending, ...ours]; aside = []; if (ours.length) void flush().catch(() => undefined);
+      }
       data = next; heard = true; offlineSince = null; failures = 0; shown = null;
       // The worker's copy has moved on from a brief answered here (answered, or a newer one): nothing left to hold.
       if (answering.size) answering = new Map([...answering].filter(([id, at]) => next.rows.some(r => r.agentId === id && r.brief?.state === "open" && r.brief.at === at)));
@@ -169,15 +182,40 @@ export function createInboxStore(client: PluginClientContext) {
 
   const labelOf = (agentIds: string[]) => agentIds.length === 1 ? titleOf(agentIds[0]) : `${agentIds.length} agents`;
 
-  const signOffNow = async (agentIds: string[], options: { muteTurn?: boolean }) => {
-    const seqs = Object.fromEntries((data?.rows ?? []).filter(r => agentIds.includes(r.agentId)).map(r => [r.agentId, r.seq]));
-    const at = new Date().toISOString();
+  function dropRecent(ids: readonly string[]) {
+    if (!recent || !recent.agentIds.some(id => ids.includes(id))) return;
+    const left = recent.agentIds.filter(id => !ids.includes(id));
+    recent = left.length ? { ...recent, agentIds: left, label: labelOf(left), batch: recent.batch && left.length > 1 } : null;
+  }
+  const rowsOf = (agentIds: string[]) => new Map((data?.rows ?? []).filter(r => agentIds.includes(r.agentId)).map(r => [r.agentId, r]));
+  /**
+   * a-read-only-item-has-one-read (invariant 318): a Read or Later the worker refused puts the row back as it was and
+   * says so, unless something new came meanwhile (`cameBack`): then the row just returns. A row the worker has sent
+   * again since is left as sent. `before`/`drawn`: the row at the press and as the
+   * press drew it.
+   */
+  function refuse(results: readonly { agentId: string; ok: boolean; cameBack: boolean }[], what: "read" | "later", before: ReadonlyMap<string, InboxRow> = new Map(), drawn: ReadonlyMap<string, InboxRow> = new Map()) {
+    const ids = results.filter(r => !r.ok).map(r => r.agentId);
+    if (!ids.length) return;
+    const failed = results.filter(r => !r.ok && !r.cameBack).map(r => r.agentId), label = labelOf(failed);
+    // The Undo keeps the ones that were done; the worker keeps a batch to undo only for more than one.
+    dropRecent(ids);
+    patch(ids, r => before.has(r.agentId) && drawn.get(r.agentId) === r ? before.get(r.agentId)! : r);
+    if (failed.length) tellError(textNow()(what === "read" ? "needsYou.inbox.notRead" : "needsYou.inbox.notLater", { label }));
+  }
+
+  const signOffNow = async (agentIds: string[], options: SignOffOptions) => {
+    const seqs: Record<string, number> = Object.fromEntries((data?.rows ?? []).filter(r => agentIds.includes(r.agentId)).map(r => [r.agentId, r.seq]));
+    for (const id of agentIds) if (seqs[id] === undefined && options.seqs?.[id] !== undefined) seqs[id] = options.seqs[id];
+    const at = new Date().toISOString(), before = rowsOf(agentIds);
     patch(agentIds, r => ({ ...r, needs: null, snooze: null, signedOffAt: at, undoable: true, muteTurn: !!options.muteTurn || r.muteTurn }));
     recent = { kind: "sign_off", agentIds, label: labelOf(agentIds), at: Date.now(), batch: agentIds.length > 1 };
     emit();
+    const drawn = rowsOf(agentIds);
     try {
       const result = await act({ action: options.muteTurn ? "mute_turn" : "sign_off", agentIds, seqs });
       cameBack = [...cameBack, ...result.results.filter(r => r.cameBack).map(r => r.agentId)];
+      refuse(result.results, "read", before, drawn);
     } catch {
       pending = [...pending.filter(p => !agentIds.includes(p.agentId)), ...agentIds.map(agentId => ({ agentId, seq: seqs[agentId] ?? 0 }))];
       return;
@@ -233,7 +271,7 @@ export function createInboxStore(client: PluginClientContext) {
     },
 
     /** Sign off now; queue for replay when the host can't be reached. */
-    async signOff(requested: string[], options: { muteTurn?: boolean } = {}) {
+    async signOff(requested: string[], options: SignOffOptions = {}) {
       const agentIds = requested.filter(id => !inflight.has(id));
       if (!agentIds.length) return;
       for (const id of agentIds) inflight.add(id);
@@ -246,11 +284,12 @@ export function createInboxStore(client: PluginClientContext) {
       try {
         // Only flagged rows take a Later (the daemon ignores the rest), so only they get an Undo.
         const flagged = (data?.rows ?? []).filter(r => agentIds.includes(r.agentId) && r.needs);
-        const prev = Object.fromEntries(flagged.map(r => [r.agentId, r.snooze]));
+        const prev = Object.fromEntries(flagged.map(r => [r.agentId, r.snooze])), before = rowsOf(agentIds);
         patch(agentIds, r => ({ ...r, snooze: { until, at: new Date().toISOString() } }));
         if (flagged.length) recent = { kind: "later", agentIds: flagged.map(r => r.agentId), label: labelOf(flagged.map(r => r.agentId)), at: Date.now(), batch: false, until, prev };
         emit();
-        await act({ action: "snooze", agentIds, until });
+        const drawn = rowsOf(agentIds);
+        refuse((await act({ action: "snooze", agentIds, until })).results, "later", before, drawn);
       } finally { for (const id of agentIds) inflight.delete(id); }
       refresh();
     },
@@ -304,7 +343,7 @@ export function createInboxStore(client: PluginClientContext) {
       // A Later's undo shows at once: each row gets its earlier snooze back before the daemon confirms.
       if (recent?.kind === "later") { const prev = recent.prev; patch(target.filter(id => id in prev), r => ({ ...r, snooze: prev[r.agentId] ?? null })); }
       recent = null;
-      pending = pending.filter(p => !target.includes(p.agentId));
+      pending = pending.filter(p => !target.includes(p.agentId)); aside = aside.filter(p => !target.includes(p.agentId));
       emit();
       if (batch) await act({ action: "batch_undo" }); else if (target.length) await act({ action: "undo", agentIds: target });
       refresh();

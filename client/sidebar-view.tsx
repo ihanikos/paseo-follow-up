@@ -4,6 +4,7 @@ import * as sdk from "@getpaseo/plugin/client";
 import type { PluginClientContext, PluginHostProps } from "@getpaseo/plugin/client";
 import { Component, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { assignHostSections, frameFloor, newestCopy, phoneEnd, type SidebarHost } from "../shared/sidebar-hosts";
+import { useCopyClaims } from "./copy-claims";
 import { FleetCore, FleetFoot, useSections, withVanished, type SidebarSection } from "./fleet-view";
 export { forgetFleetMemory, registerSidebarSection, withVanished, type SidebarSection } from "./fleet-view";
 import { useToast } from "@getpaseo/plugin/client/ui";
@@ -315,7 +316,7 @@ export function SidebarHandoff({ view, self, Self }: { view: SidebarViewProps; s
   const all = refs.useWorkspaces({});
   const sections = useSections();
   const online = hosts.filter(h => h.status === "online");
-  const placed = assignHostSections(online, all, [...sections].map(([key, s]) => ({ key, workspaceIds: s.workspaceIds(), knownHost: s.knownHost() })));
+  const placed = assignHostSections(online, all, useCopyClaims(sections, all, hosts.length > 1, s => s.fleet?.paseo));
   const onPage = new Set(placed.flatMap(p => (p.section ? [p.section] : [])));
   const selfKey = [...sections].find(([, s]) => s.View === self)?.[0] ?? null;
   const pick = newestCopy([...sections].map(([key, s]) => ({ key, version: s.version, eligible: key === selfKey || onPage.has(key) })), selfKey);

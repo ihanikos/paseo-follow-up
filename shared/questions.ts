@@ -317,6 +317,13 @@ export function givenAnswer(q: { options?: readonly unknown[] }, choice: string,
   return isOther(choice) && !q.options?.length && said.length > CHOICE_MAX ? { choice: said } : { choice, words: words ?? undefined };
 }
 
+/** Whether the developer typed exactly this on a question without options, and didn't pick an option that reads the same. */
+export function typedAnswer(q: Pick<Question, "options" | "answer">, text: string): boolean {
+  if (q.options.length || q.answer?.by !== "developer") return false;
+  const given = givenAnswer(q, q.answer.choice, q.answer.words), line = (s: string) => s.replace(/\s+/g, " ").trim();
+  return line([given.choice, given.words].filter(Boolean).join(" ")) === line(text);
+}
+
 /** Under a disabled Send while Something else has no words yet. The brief card says the same. */
 export const OWN_ANSWER_HINT = "Write your answer, then send it.";
 /** The answer field's placeholder once an image is there: the image is the answer, words are extra. */

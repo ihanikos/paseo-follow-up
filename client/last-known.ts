@@ -16,7 +16,7 @@ import { pageStorage, tabStorage } from "../shared/page-storage";
  */
 
 /** Live Follow-up clients on this page. On `globalThis`: Paseo evaluates the bundle again on each restart. */
-type Alive = { count: number };
+type Alive = { count: number; /** Told when another copy starts (a-second-host-draws-only-its-own-rows). */ joined?: Set<() => void> };
 const alive = (): Alive => ((globalThis as { __followUpClients?: Alive }).__followUpClients ??= { count: 0 });
 
 /** The few calls the records need: localStorage's, or the phone's in-memory copy of the device document. */
@@ -74,6 +74,8 @@ const larges = new Map<string, Large & { timer: ReturnType<typeof setTimeout> | 
  * the client started. Records carry it, and a client that knows its host draws only records kept for it.
  */
 let host: string | null = null;
+/** The host the one-host record is kept, read and compared under: the one this copy learned, else `host` (a guess until a surface names it). */
+const ownHost = (): string | null => fleetHost ?? host;
 const pathname = (): string | null => { try { return (globalThis as { location?: { pathname?: string } }).location?.pathname ?? null; } catch { return null; } };
 
 /**
@@ -96,26 +98,51 @@ const fleetMode = (): boolean => {
   if (markedAtStart === null && readable()) markedAtStart = fleetMarked(marker(storage(), Date.now()));
   return markedAtStart === true;
 };
+/**
+ * a-second-host-draws-only-its-own-rows. The first copy to start on a page can't know that another follows, so it draws
+ * the one-host record at once. On the first load after a second host was added that record is the first host's, and the
+ * copy may be the second's. So what was drawn that way is taken back (`back`) when another copy starts, or when this
+ * copy turns out to be another host's, and drawn again only on the host it was kept for (`of`).
+ */
+type Drawn = { of: string | null; value: unknown; out: boolean; back: () => void; late?: (value: never) => void };
+const drawn = new Set<Drawn>();
+const takeBack = () => {
+  for (const d of [...drawn]) {
+    if (d.of && d.of === fleetHost) { drawn.delete(d); continue; }
+    // Alone on the page: only a host known to be another one's is a reason.
+    if (!fleetMode() && !(d.of && fleetHost)) continue;
+    drawn.delete(d); d.out = true;
+    if (d.value != null) try { d.back(); } catch { /* one store's failure never blocks the others */ }
+    if (!fleetHost && d.of) pending.add(again(d));
+  }
+};
+const again = (d: Drawn) => () => {
+  if (!fleetHost) return false;
+  if (fleetHost === d.of) { d.out = false; if (d.value != null) d.late?.(d.value as never); }
+  return true;
+};
 const tryPending = () => { for (const p of [...pending]) { try { if (p()) pending.delete(p); } catch { pending.delete(p); } } };
 
 /** Counts this client as alive until the returned stop. One host: what was kept is drawn at once, as before. */
 export function startLastKnownClient(): () => void {
   host = routeHost(pathname());
-  fleetHost = null; pending.clear();
+  fleetHost = null; pending.clear(); drawn.clear();
   dropLegacy();
   const a = alive();
   a.count++;
   markedAtStart = null;
+  const joined = a.joined ??= new Set(); if (a.count > 1) for (const tell of [...joined]) tell();
+  joined.add(takeBack);
   // A second host's copy arrived on a page whose records are one host's: they can't be told apart, so they go.
   if (!lastKnownAllowed(a.count) && readable() && !fleetMarked(marker(storage(), Date.now()))) clearSingle();
-  return () => { a.count = Math.max(0, a.count - 1); pending.clear(); };
+  return () => { a.count = Math.max(0, a.count - 1); joined.delete(takeBack); pending.clear(); drawn.clear(); };
 }
 
 /** This copy's host, learned after start (a workspace of its own in the app's list, or its place in the merged list). */
 export function noteFleetHost(id: string | null | undefined): void {
   if (!id || fleetHost === id) return;
   fleetHost = id;
-  tryPending();
+  takeBack(); tryPending();
 }
 
 /**
@@ -123,21 +150,30 @@ export function noteFleetHost(id: string | null | undefined): void {
  * (the phone, before a surface mounted), or with several hosts before this copy knows its own, returns null and calls
  * `late` with the value once it can; the returned `cancel` (call it when the store's own data comes first, and when it
  * stops) drops that call. A record kept in IndexedDB comes through `late` too; `loading` settles once it did or can't.
+ * `back` undoes what was drawn: the record was another host's, or this copy can't tell yet (then `late` may follow).
  */
-export function recallLastKnown<S extends z.ZodTypeAny>(name: string, schema: S, late?: (value: z.output<S>) => void, now = Date.now()): { value: z.output<S> | null; cancel: () => void; loading?: Promise<void> } {
+export function recallLastKnown<S extends z.ZodTypeAny>(name: string, schema: S, late?: (value: z.output<S>) => void, back?: () => void, now = Date.now()): { value: z.output<S> | null; cancel: () => void; loading?: Promise<void> } {
   const none = { value: null, cancel: () => undefined };
   let loading: Promise<void> | undefined; let cancelled = false;
-  const read = (key: string, at: number, id: string | null): z.output<S> | null => {
+  const read = (key: string, at: number, id: string | null, give = late): z.output<S> | null => {
     try {
       const text = storage()?.getItem(key) ?? null;
       if (!late || !isLargeMark(text)) return decodeLastKnown(text, schema, at, LAST_KNOWN_MAX_AGE_MS, id);
-      if (largeStorage()) loading = readLarge(key).then(kept => { if (cancelled) return; const v = decodeLastKnown(kept, schema, Date.now(), LAST_KNOWN_MAX_AGE_MS, id); if (v != null) late(v); }).catch(() => undefined);
+      if (largeStorage()) loading = readLarge(key).then(kept => { if (cancelled) return; const v = decodeLastKnown(kept, schema, Date.now(), LAST_KNOWN_MAX_AGE_MS, id); if (v != null) give!(v); }).catch(() => undefined);
     } catch { /* storage unavailable */ }
     return null;
   };
-  const single = (at: number) => read(LAST_KNOWN_PREFIX + name, at, host);
+  let mine: Drawn | null = null;
+  const single = (at: number) => {
+    const key = LAST_KNOWN_PREFIX + name; if (!back) return read(key, at, ownHost());
+    let of: string | null = null; try { of = keptHost(storage()?.getItem(key) ?? null); } catch { /* storage unavailable */ }
+    const d: Drawn = mine = { of, value: null, out: false, back, late };
+    d.value = read(key, at, ownHost(), v => { d.value = v; if (!d.out) late?.(v); });
+    drawn.add(d);
+    return d.value as z.output<S> | null;
+  };
   const hosted = (id: string, at: number) => read(hostedKey(id, name), at, id);
-  const cancel = () => { cancelled = true; };
+  const cancel = () => { cancelled = true; if (mine) { drawn.delete(mine); mine.value = null; } };
   if (readable() || !deviceExpected) {
     if (!fleetMode()) return { value: single(now), cancel, loading };
     if (fleetHost) return { value: hosted(fleetHost, now), cancel, loading };
@@ -178,7 +214,7 @@ export function largeChanged(name: string): void {
   const l = larges.get(name); if (!l || l.timer || !l.big || !largeStorage()) return;
   l.timer = setTimeout(() => {
     const idle = (globalThis as { requestIdleCallback?: (run: () => void, o: { timeout: number }) => void }).requestIdleCallback;
-    const keep = () => { l.timer = null; if (larges.get(name) !== l) return; const fleet = fleetMode(); if (fleet && !fleetHost) return; const id = fleet ? fleetHost : host; l.big = keepLarge(name, fleet ? hostedKey(id!, name) : LAST_KNOWN_PREFIX + name, id, Date.now()) !== false; };
+    const keep = () => { l.timer = null; if (larges.get(name) !== l) return; const fleet = fleetMode(); if (fleet && !fleetHost) return; const id = ownHost(); l.big = keepLarge(name, fleet ? hostedKey(id!, name) : LAST_KNOWN_PREFIX + name, id, Date.now()) !== false; };
     if (idle) idle(keep, { timeout: 5_000 }); else keep();
   }, LARGE_KEEP_MS);
 }
@@ -217,19 +253,19 @@ export function keepLastKnown(now = Date.now()): void {
   // The phone before its document loaded: writing now would save over what the device kept with nothing.
   if (!readable()) return;
   if (fleetMode()) { keepHosted(s, now); saveDevice(); return; }
-  let total = 0; let wrote = false; const marked = largeMarks(s);
+  const id = ownHost(); let total = 0; let wrote = false; const marked = largeMarks(s);
   for (const [name, read] of sources) {
     const key = LAST_KNOWN_PREFIX + name;
     try {
-      if (keepLarge(name, key, host, now)) { wrote = true; continue; }
-      const text = encodeLastKnown(read(), now, LAST_KNOWN_MAX_CHARS, host);
+      if (keepLarge(name, key, id, now)) { wrote = true; continue; }
+      const text = encodeLastKnown(read(), now, LAST_KNOWN_MAX_CHARS, id);
       if (text && total + text.length <= LAST_KNOWN_MAX_TOTAL_CHARS) { s.setItem(key, text); total += text.length; wrote = true; }
       // Nothing to keep clears this host's record, never another host's (switching back draws that host's own).
       else if (text || !keptForOtherHost(s.getItem(key))) s.removeItem(key);
     } catch { try { s.removeItem(key); } catch { /* storage unavailable */ } }
   }
   if (wrote) {
-    for (const k of s.keys()) if (k.startsWith(LAST_KNOWN_PREFIX) && (isHostedKey(k) || isFleetMarkKey(k) || (host && keptForOtherHost(s.getItem(k))))) s.removeItem(k);
+    for (const k of s.keys()) if (k.startsWith(LAST_KNOWN_PREFIX) && (isHostedKey(k) || isFleetMarkKey(k) || (id && keptForOtherHost(s.getItem(k))))) s.removeItem(k);
   }
   if (largeMarks(s) < marked) prune();
   saveDevice();
@@ -272,7 +308,7 @@ function clearSingle(): void {
   prune(); saveDevice();
 }
 
-const keptForOtherHost = (text: string | null): boolean => { const kept = keptHost(text); return !!kept && !!host && kept !== host; };
+const keptForOtherHost = (text: string | null): boolean => { const kept = keptHost(text); const id = ownHost(); return !!kept && !!id && kept !== id; };
 
 /** The phone: hands the records to the mounted surface's writer (a no-op on web, where localStorage already has them). */
 const saveDevice = () => {

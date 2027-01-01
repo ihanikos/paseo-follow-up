@@ -884,7 +884,10 @@ hosts. A copy starting with two copies alive or the marker on waits for its host
 or one of its own workspaces in the app's list (`adopt`, `client/home-data.ts`). Hosted records written before a copy
 was sure of its host lack `own:` before the store's name: they are never read and go at the next keep. The stores' `late` callbacks
 then draw that host's records, unless the feed answered first. The route's host is never taken as a copy's own there.
-A copy that never learns its host keeps nothing and leaves the others' records alone. A host whose mark is older than
+A copy that never learns its host keeps nothing and leaves the others' records alone.
+The first page after a second host was added has no marker yet: its first copy draws the one-host record at once, and takes
+it back (each store's `back`) when a second copy starts or it proves to be another host's
+(`a-second-host-draws-only-its-own-rows`). A host whose mark is older than
 `LAST_KNOWN_MAX_AGE_MS` is dropped with its records; with one host left marked the page is one host's again (its next
 keep writes one host's records and removes the marker). One host draws on the first frame, as before.
 

@@ -1,0 +1,1 @@
+- With several computers, a press reaches the computer it belongs to, also while that one answers slowly. When Read or Later can't be done, the item comes back and Follow-up says so. Update Follow-up on every computer.

@@ -28,7 +28,7 @@ const LOST_MS = 30 * 86_400_000;
 export const SEND_THEM = "Send them", SEND_IT = "Send it", NOT_NOW = "Not now";
 
 /** One thread as it is now: its newest comments, oldest first, never a kept read. */
-export type ThreadTail = { resolved: boolean; canReply: boolean; canResolve: boolean; comments: readonly { id: string; author: string; body: string; at: number; /** Its last edit. */ edited?: number }[] };
+export type ThreadTail = { resolved: boolean; canReply: boolean; canResolve: boolean; comments: readonly { id: string; author: string; body: string; at: number; /** Its last edit. */ edited?: number; /** Written by the account that answers here. Missing: not known. */ own?: boolean }[] };
 export type Tails = { /** The pull request is open. */ open: boolean; threads: ReadonlyMap<string, ThreadTail> };
 /** A thread as the agent read it. `last`: the newest comment it could see; null when the thread has more than were read. */
 export type ReadThread = { where: string; last: string | null };
@@ -78,8 +78,8 @@ const ALREADY = (resolved: boolean) => ({ why: "This very answer is there alread
 const RULE = "\n\n---\n\n";
 /** An answer as the card shows it: where, then its whole text. */
 const block = (a: Pick<Answer, "where" | "body" | "resolve" | "to">) => `${a.where}, ${a.to}\n${a.body === null ? "Resolve this thread, without an answer." : `${a.body}${a.resolve ? "\n(Then the thread is resolved.)" : ""}`}`;
-/** The comment an answer became: its very text, after the comment it answers. */
-const became = (a: Pick<Answer, "body" | "last">, comments: ThreadTail["comments"]) => a.body === null ? undefined : comments.slice(comments.findIndex(c => c.id === a.last) + 1).find(c => flat(c.body) === a.body);
+/** The comment an answer became: its very text, after the comment it answers, from the account that answers here. The same words from somebody else are theirs. */
+const became = (a: Pick<Answer, "body" | "last">, comments: ThreadTail["comments"]) => a.body === null ? undefined : comments.slice(comments.findIndex(c => c.id === a.last) + 1).find(c => c.own && flat(c.body) === a.body);
 const nameOf = (a: Pick<Answer, "where" | "body">) => `${a.body === null ? "resolving the thread" : "the answer"} on ${a.where}`;
 const exactOf = (a: Answer) => createHash("sha256").update(JSON.stringify([a.thread, a.body, a.resolve, a.last])).digest("hex");
 
@@ -247,16 +247,18 @@ export class PrAnswers {
   async unused(by: string, thread: string, act: Used["act"]): Promise<void> {
     await this.turn(() => this.change(f => { f.used = f.used.filter(u => !(u.by === by && u.thread === thread && u.act === act && !u.comment)); }));
   }
-  /** It was answered or resolved another way: what was kept for that thread goes, and an open card is made again without it. */
-  async done(key: string, thread: string): Promise<void> {
+  /** It was answered or resolved another way: what was kept for that thread goes, and an open card is made again without it. What they pressed already is that press's: it reads the thread and does what is left. */
+  async done(key: string, thread: string, act: Used["act"]): Promise<void> {
     const held = (await this.load()).groups.filter(g => same(g.key, key) && g.answers.some(a => a.thread === thread && a.state !== "sending"));
     for (const { workspaceId } of held) {
       const left = await this.turn(async () => {
         const cards = (w: Workspace | undefined) => (w?.questions ?? []).filter(q => isOpen(q) && cardOf(q) && same(cardOf(q)!.key, key));
-        await this.change(f => { const g = PrAnswers.of(f, workspaceId, key, this.iso()); g.answers = g.answers.filter(a => a.thread !== thread || a.state === "sending"); });
+        const pressed = new Set((holderOf(await this.d.store.snapshot(), workspaceId)?.questions ?? []).flatMap(q => isActing(q) ? cardOf(q)?.ids ?? [] : []));
+        const stays = (a: Answer) => a.thread !== thread || a.state === "sending" || pressed.has(a.id), resolves = act === "reply" && !!(await this.group(workspaceId, key))?.answers.some(a => !stays(a) && a.resolve);
+        await this.change(f => { const g = PrAnswers.of(f, workspaceId, key, this.iso()); g.answers = g.answers.filter(stays); });
         const asked = cards(holderOf(await this.d.store.snapshot(), workspaceId)).length > 0, g = await this.group(workspaceId, key);
         const more = !!g && (g.answers.some(a => a.state === "waiting") || !!g.told.length);
-        if (asked && !more) await this.d.store.mutateWorkspace(workspaceId, w => { for (const q of cards(w)) closeAsk(q, { at: this.iso(), reason: "Answered already.", by: null }); });
+        if (asked && !more) await this.d.store.mutateWorkspace(workspaceId, w => { for (const q of cards(w)) closeAsk(q, { at: this.iso(), reason: resolves ? "Answered already, without resolving the thread." : "Answered already.", by: null }); });
         await this.settle(workspaceId); await this.hold();
         return asked && more;
       });
@@ -403,7 +405,8 @@ export class PrAnswers {
       if (why) { await end(a, `Not sent. ${why}`, "gone", !!read); continue; }
       // Nobody pressed, so it goes by the setting as it is now. The rest waits for a press.
       if (read && !await this.byItself(workspaceId, key)) break;
-      if (!waits.has(a.id)) { await end(a, "Not sent. The agent changed this answer after you pressed.", "gone", !!read); continue; }
+      // Its very text is there, so what is left is what they pressed too, whoever wrote it.
+      if (!there && !waits.has(a.id)) { await end(a, "Not sent. The agent changed this answer after you pressed.", "gone", !!read); continue; }
       this.mine.add(a.id);
       try {
         await patch(g => { const kept = g.answers.find(x => x.id === a.id); if (kept) { kept.state = "sending"; kept.sent = this.iso(); } });

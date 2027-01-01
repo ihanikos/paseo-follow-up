@@ -99,6 +99,22 @@ export function dismissToast(id: number) {
 /** True while a ToastHost is mounted somewhere in Follow-up. */
 export const hasToastHost = () => hosts.length > 0;
 
+/**
+ * An error from a store. With several hosts each host's copy of Follow-up has its own toasts and one copy draws the
+ * page, so a store of another copy hands its message to the copy whose ToastHost is mounted.
+ */
+type Page = { __followUpTell?: Set<(message: string) => void> };
+export function tellError(message: string): void {
+  const drawn = [...(globalThis as Page).__followUpTell ?? []].at(-1);
+  if (hasToastHost() || !drawn) pushToast("error", message); else drawn(message);
+}
+/** A mounted ToastHost draws what any copy tells; returns the undo. Several can be mounted: the ones left still hear. */
+export function drawsTold(): () => void {
+  const page = globalThis as Page, tell = (message: string) => { pushToast("error", message); };
+  const hears = page.__followUpTell ??= new Set(); hears.add(tell);
+  return () => { hears.delete(tell); };
+}
+
 /** Test seam: the store's current toasts. */
 export const toastsNow = () => items;
 /** The toasts ToastHost draws: every one but those a surface shows itself (`hidden`). Stable between changes. */

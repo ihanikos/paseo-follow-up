@@ -123,9 +123,11 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
   // On the phone the records arrive a moment later (invariant 873): seeded then, unless the list was settled first.
   const seeded = new Set<string>();
   const proven = (id: string) => map.has(id) && !seeded.has(id);
-  let hadKept = false;
+  let hadKept = false, waitedOut = false;
   const seed = (kept: PaseoWorkspaceLite[]) => { for (const w of kept) if (!map.has(w.id)) { hadKept = true; map.set(w.id, w); seeded.add(w.id); hooks.onAdd?.(w.id); } };
-  const recalled = recallLastKnown("paseo", keptLite, v => { if (stopped) return; seed(v as PaseoWorkspaceLite[]); emit(); });
+  const recalled = recallLastKnown("paseo", keptLite, v => { if (stopped) return; seed(v as PaseoWorkspaceLite[]); emit(); },
+    // Taken back after the fallback saw them and didn't list: it lists now.
+    () => { if (stopped) return; hadKept = false; for (const id of [...seeded]) { seeded.delete(id); remove(id); } if (waitedOut) fallback(); });
   if (recalled.value) { seed(recalled.value as PaseoWorkspaceLite[]); if (seeded.size) version++; }
   const offKeep = registerLastKnown("paseo", () => map.size ? [...map.values()] : null);
   const unsubscribe = client.paseo.workspaces.subscribe(update => {
@@ -169,8 +171,9 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
   // On the phone kept records arrive late (invariant 873), so whether any came is asked when the timer fires.
   // So does a copy that still can't tell which of several hosts is its own: it asks its own, and a surface may still
   // hand the state over when that host doesn't answer.
-  { const t = setTimeout(() => { timers.delete(t); if (adopted || stopped || hadKept && !waiting.size) return; const unsure = waiting.size > 0;
-    adopted = true; void listWhole().then(() => { if (unsure && !listedAll) adopted = false; }); }, PASEO_LIST_FALLBACK_MS); timers.add(t); }
+  const fallback = () => { if (adopted || stopped || hadKept && !waiting.size) return; const unsure = waiting.size > 0;
+    adopted = true; void listWhole().then(() => { if (unsure && !listedAll) adopted = false; }); };
+  { const t = setTimeout(() => { timers.delete(t); waitedOut = true; fallback(); }, PASEO_LIST_FALLBACK_MS); timers.add(t); }
   /**
    * Which workspaces exist, from Paseo's client state (a mounted surface hands it over, `useHostWorkspaces`). Read
    * until it first names a workspace on this host (the replica may still be loading), then left: updates come from the

@@ -529,7 +529,9 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
 - **Each goes out once** (invariant `an-answer-goes-out-once`): one queue in `PrAnswers` sends for the press and for the
   tool, one after another (`send`, `direct`), and reads the thread right before each post, since a worker that is being
   replaced may still be sending. Its very text there already as the newest comment: nothing is posted, the agent hears that
-  and goes on to the resolve. A `pr_reply` or `pr_resolve` goes by the thread as its dry run showed it (`newest`): when somebody wrote
+  and goes on to the resolve. A press does the same when the text is from the account that answers here (`own`), and resolves the thread if its
+  card said so, also when the agent sent that text while they pressed (`done` leaves what is pressed to the press). A press that comes after
+  that is told that the thread isn't resolved. A `pr_reply` or `pr_resolve` goes by the thread as its dry run showed it (`newest`): when somebody wrote
   since, or another answer went out there, nothing is sent and the agent reads again. Follow-up's own answer in between doesn't stop a
   resolve. A read that fails posts nothing. An answer an agent writes with `gh`, where the setting allows it, doesn't pass here.
 - **Agents may answer by now**: once the developer turns that on, the answers that wait go out by themselves, those that
@@ -606,6 +608,14 @@ step in it passes the same gate, with the same settings, words and cards.
   whole; that is the one message a dismissed card sends, 10 seconds later so Undo comes first, once, and only to an agent that was told to wait.
   When a press comes to nothing, its new card takes its place in the command, and that of a card the agent got meanwhile by running the command again: one card for a step, with what is known about the press. A step the press did itself is left out. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
   same time never run on one permission. Their own words are never saved as a permission.
+- **A later no ends an Allow once that wasn't used yet** (invariant `a-later-no-ends-a-press`, `StepGate.ended`). Right before a
+  command uses one, Follow-up looks for a no the developer gave after that press, for the same step on the same pull request: **Not
+  now**, or a removed card, on any card for it, whichever agent or workspace asked and also where it names several pull requests; or
+  their own words to the agent or one above it (`TheirWord.saidNo`). Then the step is asked about again. A no that names one pull
+  request leaves a press for another alone, and one in words that names none counts for all. A sentence that
+  can't be read ends it only where it names the pull request and says more than its name ("keep #12 open", not "yes, #12"). A no in words ends it for good; Undo of a removed card brings the press back. A yes on another agent's card
+  doesn't. A command that runs already goes on. When the chat can't be read the command waits ("Try again in a minute"), and when the rows
+  it reads (`FAR` in `server/their-word-gate.ts`) don't reach back to the press, the step is asked about again.
 - **When nobody answers.** A command that takes no step always runs. One with a step runs unchecked when Follow-up isn't
   running or gives no first answer within three seconds; `pr-guard.log` says so, without the command. Once Follow-up
   said that the command takes a step, a missing answer stops it, and nothing is used up for it.

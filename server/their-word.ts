@@ -1,5 +1,7 @@
-import { NAMED_REF_IN_TEXT, parsePrKey } from "../shared/forge";
+import { NAMED_REF_IN_TEXT, parsePrKey, samePrKey } from "../shared/forge";
 import { clipText } from "../shared/clip-text";
+import { linkOf } from "../shared/link-end";
+import { plainApostrophes } from "../shared/apostrophes";
 import { onlyWork, plainNames, shortSteps } from "./step-words";
 
 /**
@@ -34,7 +36,7 @@ export type Act = {
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
 /** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. `maybe`: nobody can say they wrote it, so it only takes back too. */
-export type Said = { id: string; text: string; before: string; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; maybe?: true; /** The prompt another agent started this one with: it takes nothing back either. */ brief?: true; /** Only heard (heard-words-allow-nothing); it is `maybe` too. */ heard?: true; /** From a Slack app that somebody else runs, who could have written it (`isUnproven`); it is `maybe` too. */ unproven?: true; /** When they sent it, in ms, or it arrived; absent when neither is known. */ at?: number; /** When they pressed Send, in ms; absent when only its arrival is known. */ sent?: number; /** The agent whose chat it is from, when several are read: "it" is about what was named there. */ chat?: string; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[]; /** And the ones that left them (Known.ended). */ ended?: Known["ended"] };
+export type Said = { id: string; text: string; before: string; /** Typed on a saved question: `before` is its title, then its question on the next line. */ card?: true; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; maybe?: true; /** The prompt another agent started this one with: it takes nothing back either. */ brief?: true; /** Only heard (heard-words-allow-nothing); it is `maybe` too. */ heard?: true; /** From a Slack app that somebody else runs, who could have written it (`isUnproven`); it is `maybe` too. */ unproven?: true; /** When they sent it, in ms, or it arrived; absent when neither is known. */ at?: number; /** When they pressed Send, in ms; absent when only its arrival is known. */ sent?: number; /** The agent whose chat it is from, when several are read: "it" is about what was named there. */ chat?: string; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[]; /** And the ones that left them (Known.ended). */ ended?: Known["ended"] };
 export type Known = {
   /** Every workspace's title, on every host. */ workspaces: readonly { key: string; title: string }[];
   /** Every pull request known here. */ prs: readonly string[];
@@ -132,18 +134,22 @@ const LEAD = /(?:^|[,;:\u2013-] ?)(?:(?:so|then|ok|okay|now|and)\b,? )*(?:(?:sha
 /** Signs that say nothing about the order. Any other ("stop", a thumb down) can't be read. */
 const SIGNS = /[\u{1F680}\u{1F44D}\u{1F64F}\u{1F389}\u{1F64C}\u{1F4AA}\u{1F525}\u{1F600}-\u{1F60A}\u{1F642}\u{1F3FB}-\u{1F3FF}\u2705\u2764\uFE0F]|:(?:rocket|\+1|thumbsup|pray|tada|white_check_mark|fire|heart):/gu;
 
-const flat = (s: string) => s.replace(/\u2019/g, "'").replace(/\s+/g, " ").trim();
+const flat = (s: string) => plainApostrophes(s).replace(/\s+/g, " ").trim();
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 type Ref = { kind: "number"; repo: string | null; number: number } | { kind: "workspace"; title: string };
 const TOKEN = /\u0001(\d+)\u0001/g;
 const tokensIn = (s: string) => [...s.matchAll(TOKEN)].map(m => Number(m[1]));
 const titlesOf = (known: Known) => new Set(known.workspaces.map(w => flat(w.title).toLowerCase()));
 
-/** The names in a text, each put in as a token, so a title with "and" in it is one name. */
-function named(raw: string, known: Known): { text: string; refs: Ref[] } {
+/** Stands in a sentence with a question mark right behind a link: all of that sentence is a question, and it takes back what they said before. */
+const ASKED = "\u0004";
+/** Whether a question mark stands behind a link, with or without a sign like an emoji after it. */
+const asksBehind = (link: string) => { const all = link.replace(/[\p{So}\p{Cf}\uFE0F]/gu, ""); return /[?\uff1f\u061f]/.test(all.slice(linkOf(all).length)); };
+/** The names in a text, each put in as a token, so a title with "and" in it is one name. `asked`: what to put behind a link with a question mark. */
+function named(raw: string, known: Known, asked = ""): { text: string; refs: Ref[] } {
   const refs: Ref[] = [], put = (r: Ref) => ` \u0001${refs.push(r) - 1}\u0001 `;
-  let text = raw.replace(/\u2019/g, "'").replace(/\b(prs?|issues?)#(?=\d)/gi, "$1 #");
-  text = text.replace(/https?:\/\/[^\s/]+\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?(?:pull|issues|merge_requests)\/(\d+)[^\s,;)]*/gi, (_, repo: string, n: string) => put({ kind: "number", repo: repo.toLowerCase(), number: Number(n) }));
+  let text = plainApostrophes(raw).replace(/\b(prs?|issues?)#(?=\d)/gi, "$1 #");
+  text = text.replace(/https?:\/\/[^\s/]+\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?(?:pull|issues|merge_requests)\/(\d+)[^\s,;)]*/gi, (all: string, repo: string, n: string) => `${put({ kind: "number", repo: repo.toLowerCase(), number: Number(n) })}${asksBehind(all) ? asked : ""}`);
   const titles = [...titlesOf(known)].filter(t => t.length > 2 && !t.split(" ").every(w => PLAIN.has(w) || SAYS.has(w))).sort((a, b) => b.length - a.length);
   // One that says no or names a condition ("After the release") is a name only where "archive" names it.
   for (const title of titles) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}\\u0001/#-])${escape(title).replace(/ /g, "\\s+")}(?![\\p{L}\\p{N}/#-])`, "giu"), (m: string, at: number, whole: string) =>
@@ -175,10 +181,10 @@ const POSTS = /^((?:[^:\n]{0,40}\b)?(?:reply|comment|answer|post|send|approve|re
 const bare = (text: string) => flat(text.trim().replace(/^```[^\n]*\n([\s\S]*?)\n?```$/, "$1").replace(/^\s*>\s?/gm, "")).replace(/^(?:"([^"]*)"|\u201c([^\u201d]*)\u201d|`([^`]*)`)$/, (_, a?: string, b?: string, c?: string) => a ?? b ?? c ?? "");
 /** Each sentence of a text, with what ends it. */
 const sentences = (text: string) => [...text.replace(/https?:\/\/\S*[\w/]/g, " ").replace(/:(?=\S)/g, " ").replace(/\u2026/g, "...").replace(/^\s*(?:[-*\u2022]|\d+[.)])\s+/gm, "").matchAll(/((?:[^.!?;:\n]|\.(?!\s|\.|$))*)([.!?;:\n]+|$)/g)].filter(m => m[0]).map(m => ({
-  s: flat(m[1]!.replace(/\*\*|__/g, "")).toLowerCase(), end: m[2]! }));
+  s: flat(m[1]!.replace(/\*\*|__|\u0004/g, "")).toLowerCase(), end: m[1]!.includes(ASKED) ? `${m[2]!}?` : m[2]!, asked: m[1]!.includes(ASKED) }));
 
 type Order = { verb: Verb; refs: Ref[]; /** "it", "them" or no name at all. */ points: boolean; many: boolean; stack: boolean; reason: Act["reason"] | null; of: number | null; /** Whom or what it names. */ names: string[] };
-type Sentence = { kind: "read"; orders: Order[]; yes: boolean } | { kind: "no"; /** Only about these; [] for all. */ refs: Ref[]; hangs: boolean } | { kind: "unclear" };
+type Sentence = { kind: "read"; orders: Order[]; yes: boolean } | { kind: "no"; /** Only about these; [] for all. */ refs: Ref[]; hangs: boolean } | { kind: "unclear"; /** It says nothing besides a name: "yes, #12", "thanks for #12". */ bare?: boolean };
 const UNCLEAR: Sentence = { kind: "unclear" };
 
 /** One sentence, whole: what it orders, a no, or nothing this can judge. */
@@ -200,7 +206,7 @@ function sentence(given: string, refs: readonly Ref[], /** An agent's own work i
     return { kind: "no", refs: about.length && rest?.every(w => PLAIN.has(w) || SAYS.has(w) || w === "and") ? about : [], hangs: HANGS.test(s) };
   }
   const stack = STACK.test(s); if (stack) s = flat(s.replace(STACK, " "));
-  const orders: Order[] = [], short = shortSteps(s); let yes = false, current: Order | null = null, worked = false;
+  const orders: Order[] = [], short = shortSteps(s); let yes = false, current: Order | null = null, worked = false, bareName = false;
   s = short.text;
   for (const raw of s.split(/,|&|\band then\b|\bthen\b|\band\b/)) {
     let piece = raw.trim();
@@ -214,6 +220,7 @@ function sentence(given: string, refs: readonly Ref[], /** An agent's own work i
     const verb = VERBS.find(([re]) => re.test(piece)), names: string[] = [];
     const rest = (verb ? piece.replace(verb[0], "") : piece).replace(/\u0003(\d+)\u0003/g, (_, i: string) => { names.push(...short.names[Number(i)]!); return " "; });
     if (!verb && work && onlyWork(piece)) { worked = true; current = null; continue; }
+    if (!verb && !current && of(piece).length && !/\u0001'/.test(piece) && piece.replace(TOKEN, " ").replace(/^(?:with|for) /, "").split(/\s+/).every(w => !w || PLAIN.has(w) || SAYS.has(w) || (piece.startsWith("for ") && speaksOfActing(w)))) { bareName = true; continue; }
     const around = rest.replace(TOKEN, " ").split(/\s+/).filter(Boolean), about = of(rest);
     // A name with something glued on ("#12's parent") is another thing.
     if (/\u0001'/.test(rest) || !around.every(w => PLAIN.has(w) || (w === "thread" && verb?.[1] === "reply") || (work && REVIEWS.has(w) && (verb?.[1] === "reply" || verb?.[1] === "resolve")))) return UNCLEAR;
@@ -221,6 +228,7 @@ function sentence(given: string, refs: readonly Ref[], /** An agent's own work i
     else if (about.length && current) current.refs.push(...about);
     else return UNCLEAR;
   }
+  if (bareName) return ready ? UNCLEAR : { kind: "unclear", bare: true };
   // "When it's ready" is something to turn on for a merge. Nothing keeps it for any other act.
   if (ready && orders.some(o => o.verb !== "merge-when-ready")) return { kind: "no", refs: orders.flatMap(o => o.refs), hangs: true };
   // Only a workspace is archived, and nothing else is done to one; a reason is for closing.
@@ -242,21 +250,22 @@ const asksText = (before: string, known: Known): boolean => ASKS_TEXT.test(sente
 type Talk = { before: string; own: Ref[]; unclear: boolean };
 type Event =
   | ({ kind: "say"; said: Said; own: Ref[]; unclear: boolean; /** What they wrote to be posted. */ text: string | null; /** Why its message can't be taken as an order: it says something else too, so whose words these are isn't sure. */ mixed: string | null } & (Order | { verb: null }))
-  | { kind: "no"; refs: Ref[]; /** It couldn't be read, so it may be a no. */ unsure: boolean; said: Said };
+  | { kind: "no"; refs: Ref[]; /** Everything its sentence names, also when it couldn't be read. */ names: Ref[]; /** It couldn't be read, so it may be a no. */ unsure: boolean; said: Said };
 
 function read(said: Said, known: Known, talk: Talk): Event[] {
-  const post = POSTS.exec(said.text), titles = titlesOf(known);
+  const words = plainApostrophes(said.text), post = POSTS.exec(words), titles = titlesOf(known);
   // A title in quotes is still that name.
-  const own = plainNames(post ? `${said.text.slice(0, post.index)}${post[1]!.replace(/\s+with(?: (?:this|these|that|the following))?$/i, "")}` : said.text).replace(/"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d/g, (m, a?: string, b?: string) => titles.has(flat(a ?? b ?? "").toLowerCase()) ? a ?? b! : m);
-  const { text, refs } = named(withoutQuotes(own, QUOTE).replace(SIGNS, " "), known);
-  const events: Event[] = [], no = (unsure: boolean, about: Ref[] = []) => { events.push({ kind: "no", refs: about, unsure, said }); };
+  const own = plainNames(post ? `${words.slice(0, post.index)}${post[1]!.replace(/\s+with(?: (?:this|these|that|the following))?$/i, "")}` : words).replace(/"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d/g, (m, a?: string, b?: string) => titles.has(flat(a ?? b ?? "").toLowerCase()) ? a ?? b! : m);
+  const { text, refs } = named(withoutQuotes(own, QUOTE).replace(SIGNS, " "), known, ASKED);
+  let names: Ref[] = [];
+  const events: Event[] = [], no = (unsure: boolean, about: Ref[] = []) => { events.push({ kind: "no", refs: about, names, unsure, said }); };
   /** `mixed`: a part that is no order, no yes and no thanks: a question over a pasted line, or a line about whose words follow. */
   let onlyYes = true, yes = false, told = false, mixed = asksText(said.before || (said.unseen ?? ""), known) ? "The question before it asked what to write, so this may be the text." : null;
   // "???" or "..." alone: no word to read.
   if (text.trim() && !/[\p{L}\p{N}]/u.test(text)) no(true);
-  for (const { s, end } of sentences(text)) {
-    const named = tokensIn(s).map(i => refs[i]!), asks = end.includes("?") && !POLITE.test(s);
-    const unclear = () => { no(true); onlyYes = false; talk.unclear = true; };
+  for (const { s, end, asked } of sentences(text)) {
+    const named = names = tokensIn(s).map(i => refs[i]!), asks = end.includes("?") && !POLITE.test(s);
+    const unclear = () => { if (one?.kind === "unclear" && one.bare) names = []; no(true); onlyYes = false; talk.unclear = true; };
     const one = s ? sentence(s, refs, !!known.own) : null;
     if (one?.kind === "read" && !one.orders.length && !one.yes && known.own && onlyWork(s)) onlyYes = false;
     else if (one) {
@@ -264,7 +273,7 @@ function read(said: Said, known: Known, talk: Talk): Event[] {
       if (told) { if (one.kind === "no") no(false, one.refs); else unclear(); }
       else if (s === QUOTE) { no(true); talk.unclear = true; }
       else if (one.kind === "no" && !(asks && ASKS_WHEN.test(s))) { no(false, one.refs); onlyYes = false; talk.unclear ||= !known.own || one.refs.length > 0; if (one.hangs) mixed = MORE; }
-      else if (asks || (one.kind === "unclear" && end.includes("?"))) { if (DOUBTS.test(s) || !ASKS_FACT.test(s)) no(true); else if (named.length && !ASKS_WH.test(s)) no(true, named); onlyYes = false; talk.unclear = true; mixed = MORE; }
+      else if (asks || (one.kind === "unclear" && end.includes("?"))) { if (asked) unclear(); else if (DOUBTS.test(s) || !ASKS_FACT.test(s)) no(true); else if (named.length && !ASKS_WH.test(s)) no(true, named); onlyYes = false; talk.unclear = true; mixed = MORE; }
       else if (one.kind !== "read") { unclear(); mixed = MORE; }
       else {
         if (one.orders.length) onlyYes = false;
@@ -318,6 +327,18 @@ function offers(before: string, verb: Verb, known: Known): Order | null {
   const one = sentence(flat(s.slice(start).replace(/^(?:(?:just|now|go ahead and) )+/, "").replace(/ with (?:this|these|that)$/, "").replace(/\([^()]*\)/g, m => NO.test(m) || HANGS.test(m) ? m : " ")), refs);
   return one.kind === "read" && !one.yes && one.orders.length === 1 && one.orders[0]!.verb === verb ? one.orders[0]! : null;
 }
+/** The title and the question of a card, each read alone, when both ask: the order both give, about exactly the same pull requests. "It" is the one the other names. */
+function offersTwice(before: string, verb: Verb, known: Known): Order | null {
+  const at = before.indexOf("\n"); if (at < 0) return null;
+  const a = offers(before.slice(0, at), verb, known), b = offers(before.slice(at + 1), verb, known);
+  if (!a || !b) return null;
+  const same = (x: Ref, y: Ref) => x.kind === "number" && y.kind === "number" && x.number === y.number && (!x.repo || !y.repo || samePrKey(x.repo, y.repo));
+  const it = (x: Order, y: Order) => x.points && !x.refs.length && y.refs.length === 1;
+  const about = it(a, b) || it(b, a) || (a.refs.length > 0 && a.refs.every(x => b.refs.some(y => same(x, y))) && b.refs.every(y => a.refs.some(x => same(x, y))));
+  const how = (o: Order) => JSON.stringify([o.stack, o.reason, o.of, o.names]);
+  return about && how(a) === how(b) ? a : null;
+}
+const offered = (said: Said, before: string, verb: Verb, known: Known): Order | null => offers(before, verb, known) ?? (said.card ? offersTwice(before, verb, known) : null);
 
 /** Whether "it" or a bare yes is exactly what the act is about: what they named themselves, else what the Assistant's last message named. */
 function pointsAt(e: Extract<Event, { kind: "say" }>, act: Act, known: Known): boolean {
@@ -332,7 +353,7 @@ function pointsAt(e: Extract<Event, { kind: "say" }>, act: Act, known: Known): b
     const other = named(e.said.unseen ?? "", known).refs.filter(r => r.kind === "number");
     return onlyOne(act, known, e.many, e.said.at) && (!other.length || all(other, e.said.unseen!));
   }
-  if (!before.trim() || (e.verb === null && !offers(before, act.verb, known))) return false;
+  if (!before.trim() || (e.verb === null && !offered(e.said, before, act.verb, known))) return false;
   if (act.targets.every(t => t.kind === "report")) return true;
   const kind = act.targets[0]!.kind === "workspace" ? "workspace" : "number";
   const told = named(before, known).refs.filter(r => r.kind === kind);
@@ -376,6 +397,14 @@ const DOES: Record<Verb, string> = { merge: "merge it", "merge-when-ready": "mer
   open: "open it", ready: "mark it ready for review", draft: "turn it back into a draft", "ask-review": "ask for this review", "unask-review": "take back this review request", label: "add this label", unlabel: "remove this label", assign: "assign it", unassign: "unassign it", retarget: "change its base branch", resolve: "resolve this thread", reopen: "reopen it", comment: "comment on it", update: "update it" };
 export const NOT_SAID = (v: Verb) => `You haven't said to ${DOES[v]}.`;
 
+/**
+ * a-later-no-ends-a-press: whether they said no after `since`, which ends a press that wasn't used yet as it would end an
+ * order of theirs. It is about what it names, and about everything when it names nothing. A sentence that can't be read ends
+ * an order whatever it is about, and a press only where it names the pull request and says more than its name: a press was clearer. A pick is a card's answer.
+ */
+export const saidNoSince = (messages: readonly Said[], target: Target, since: number, known: Known): boolean => messages.some(m => !m.picked && !m.brief && !(m.at !== undefined && m.at <= since)
+  && read(m, known, { before: m.before, own: [], unclear: false }).some(e => e.kind === "no" && ((!e.unsure && !e.refs.length) || (e.unsure ? e.names : e.refs).some(r => is(r, target, known, m.before) !== false))));
+
 /** Which of their messages allows each target, or why none does. The order they wrote in decides: a later no takes it back. */
 export function coveredBy(messages: readonly Said[], act: Act, known: Known): Cover[] {
   const talks = new Map<string | undefined, Talk>();
@@ -409,11 +438,13 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       const names = hits.includes(true) || (!!order?.stack && !!top && about.some(r => is(r, top, known, e.said.before) === true));
       if (!names && hits.includes(null)) { why = target.kind === "workspace" ? "Several workspaces have this name." : "Several repositories may have this number."; continue; }
       if (!names && (about.length || (order && !order.points) || !pointsAt(e, act, knownTo(e.said)))) continue;
-      if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
-      if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
+      // A bare yes is to what the question offers, its reason too when it gives one. On a card it is to no other reason.
+      const offer = act.verb === "close" && !order ? offered(e.said, e.said.before, act.verb, known) : null, close = order ?? (offer?.reason ? offer : null);
+      if (act.verb === "close" && (close || e.said.card) && (act.reason ?? "completed") !== (close?.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
+      if (act.reason === "duplicate" && act.of !== undefined && close && close.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
       // "Answer the comments" to the agent that works on them asks for its words. Any other text is theirs only once they saw it.
       if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (known.own && act.verb === "reply" ? [] : act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
-      const told = its.names ? (order ?? offers(e.said.before, act.verb, known))?.names ?? [] : [];
+      const told = its.names ? (order ?? offered(e.said, e.said.before, act.verb, known))?.names ?? [] : [];
       if (its.names && (mixesBranches(act, its.names, told) || !namesAll(its, told, order ? e.said.text : e.said.before))) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
       if (e.mixed) { why = e.mixed; continue; }
       // A comment that came while their message was on its way isn't one they had seen.

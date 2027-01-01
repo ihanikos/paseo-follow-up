@@ -347,7 +347,7 @@ it answers itself, bigger work goes to a new workspace.
   can hold whole offers Plan it again). That part is made anew from the plans
   still on an open card whenever they change, after the Assistant's own words; a closed card keeps the text it had. The line names only what
   isn't the usual (`view.own`): a name that isn't made from the issue, a base that isn't the project's default, an agent
-  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids; every answer and feed goes through `leaving`): while it is picked
+  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids; every answer and feed goes through `leavingFrom`): while it is picked
   with no note, the card's button says "Start it" instead of "Send to agent".
   - **At most what was shown.** A press gives `starts` back, from the app and from a message on a chat line
     ([channels.md](channels.md)). When the option holds a plan that wasn't there, or the press doesn't say (an older
@@ -521,7 +521,10 @@ it answers itself, bigger work goes to a new workspace.
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
     or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks
     something else ("what does Dana mean?" over a pasted line) allows nothing either; the order in a message of its own does.
-    "When it's ready" goes with a merge only. After a question about what to write, the message is the text.
+    "When it's ready" goes with a merge only. What they type on a card counts too, under Something else and on a question without
+    options (`answersOf`); a picked option doesn't, and a no in one still takes back. A typed answer that reads like a pick
+    ("B — not that one") is theirs when the question asked in that chat has no options and was answered with exactly that (`typedAnswer`). After a question about what to write, the message is the text.
+    A question mark right behind a link (`linkOf` in `shared/link-end.ts` says where a link ends) makes its sentence a question.
   - *"It", "them" and a yes* are about what they named themselves since the Assistant last wrote, else about what its last message
     named. An answer on a card is about the question it was given on (`askedIn`: this agent's own with that number, without a draft
     on it for somebody else); when that isn't exactly one, about the title in the answer itself. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another

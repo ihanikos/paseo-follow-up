@@ -1,8 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { workAsked, approvalCovers, startApproval, startAsk } from "../shared/overseer";
+import { workAsked, approvalCovers, startApproval as approvalOf, startAsk as askOf } from "../shared/overseer";
+import { plainApostrophes } from "../shared/apostrophes";
 import { briefAnswer, briefAnswers } from "../shared/brief";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
+import { answerMessage } from "../shared/questions";
+
+/** The signs people type for the apostrophe in "don't": each sentence below counts the same with any of them. */
+const SIGNS = ["\u2019", "\u2018", "\u02bc", "\u00b4", "`"], others = (text: string) => /\p{L}'\p{L}/u.test(text) ? SIGNS.map(s => text.replace(/(?<=\p{L})'(?=\p{L})/gu, s)) : [];
+const startApproval: typeof approvalOf = (message, ...rest) => {
+  const found = approvalOf(message, ...rest);
+  for (const m of others(message ?? "")) assert.deepEqual(approvalOf(m, ...rest), found, m);
+  return found;
+};
+const startAsk: typeof askOf = (turns, ...rest) => {
+  const found = askOf(turns, ...rest);
+  for (const i of SIGNS.keys()) if (turns.some(t => others(t.message).length)) assert.deepEqual(askOf(turns.map(t => ({ ...t, message: others(t.message)[i] ?? t.message })), ...rest), found, turns[0]!.message);
+  return found;
+};
 
 // One corpus of how the developer asks the Overseer for new work, and how they don't
 // (the-overseer-starts-what-the-developer-asked). Each row: the developer's message, what the Overseer said before it
@@ -253,6 +268,71 @@ test("only a plain request starts a workspace without a plan to confirm", () => 
   for (const [m, p] of PLAIN) { assert.equal(agent(m, p), true, m); assert.ok(startApproval(m, p), m); }
   for (const [m, p] of NOT_ASKED) { assert.equal(agent(m, p), false, m); assert.equal(startApproval(m, p), null, m); }
   for (const [m, p] of ASSISTANT_ONLY) { assert.equal(agent(m, p), false, m); assert.ok(startApproval(m, p), m); }
+});
+
+test("a yes with a condition, or with another answer behind it, starts nothing, in the chat and on a card", () => {
+  const ONE = "Should I start a new workspace for ACME-12?", TWO = "ACME-12 and ACME-14 have no workspace yet. Should I start a new workspace for each?";
+  const asked = { message: "Start a new workspace for ACME-12", proposal: "" };
+  const free = (typed: string) => startApproval(answerMessage({ id: "Q1", title: ONE, options: [] } as never, typed));
+  const card = (typed: string) => startApproval(answerMessage({ id: "Q1", title: ONE, options: [{ letter: "A", label: "Later" }] } as never, "other", typed));
+  const picked = (label: string) => startApproval(briefAnswer("D1", ONE, "A", label));
+  for (const m of ["Yes, but wait for Dana", "yes. Wait for Dana", "yes if the checks pass", "yes, if the checks pass", "sure \u2014 after the release", "yes, only if it's quick", "go ahead with ACME-12 once Dana is back",
+    "start it when the checks pass", "sure, later", "yes maybe", "yes?", "go with the old one", "go to the docs first", "go over the open tasks", "all good, leave it", "all set", "ok, use the old one", "yes to the rename, no to the workspace",
+    "ok, forget it", "do it here", "do it in here", "yes, in this workspace"]) {
+    assert.equal(startApproval(m, ONE), null, m); assert.equal(startAsk([{ message: m, proposal: ONE }]), null, m); assert.equal(card(m), null, m); assert.equal(free(m), null, m);
+    assert.equal(startAsk([{ message: m, proposal: "" }, asked]), null, `${m}: no older request stands behind it`);
+  }
+  for (const label of ["Yes, once the checks pass", "Yes, start it after the release", "Yes, but later"]) assert.equal(picked(label), null, label);
+  for (const m of ["yes", "ok", "go!", "go for it", "go build it", "go fix it", "go with it", "go with ACME-12", "go with acme-12", "yes, after all", "yes, and use the small fixture", "yes, tell me when it's done", "yes and let me know when it's done", "yes, no rush",
+    "yes. If it fails, tell me", "yes. The bug shows when you scroll", "yes, and leave the scope broad", "yes, start it and archive the old one", "yes, start it, I'll keep working here", "yes, start it. I'll stay here"]) {
+    assert.deepEqual(startApproval(m, ONE)?.keys, ["ACME-12"], m); assert.deepEqual(card(m)?.keys, ["ACME-12"], m);
+  }
+  // Their yes with an instruction is a yes: only a condition on the start itself, or another answer, is none.
+  for (const m of ["yes, after that do the docs", "yes please, later we can add tests", "yes, maybe with the newer model", "sure, and once it's up send me the link", "yes, do it before the release", "yes, start it before tomorrow",
+    "yes, then merge it once the checks pass", "yes. When it's done, open a draft PR", "yes, once the checks pass, merge it", "yes, once the checks pass merge it", "yes, if it fails, use the small one", "yes, if possible", "yes, if you want", "yes, as soon as you can", "yes, when you have time", "yes. Once it's up, tell me",
+    "yes, when tests pass mark it ready", "yes, once tests pass mark it ready", "yes, once CI is green request a review", "yes, if there's a conflict take main's side", "yes, when finished report back", "yes, if anything is unclear ask", "yes, when done ping Dana", "yes. Once the tests are green please merge", "yes. Once the tests are green, please mark it ready",
+    "yes, after lunch I'll look at it", "yes, if you think it's right", "yes, if you think it helps", "yes, if you think it's better", "yes, if it makes sense", "yes, when you're ready", "yes, if it helps", "yes, if there's time", "yes, when convenient", "yes, unless you disagree", "yes, unless you see a problem", "yes, when finished", "yes, no to the PR", "yes, use Opus except for ACME-14",
+    "yes. After the release we clean up", "yes, before Monday", "yes, and send the report here", "yes, same fixtures as in the old one", "yes, go with the small fixture", "ok, go with the small fixture", "yes, once more", "yes, provided by the other team", "all good, go ahead", "go through with it", "yes, perhaps use the small one", "yes, tomorrow we can look at it together"]) {
+    assert.ok(startApproval(m, ONE), m); assert.ok(startAsk([{ message: m, proposal: ONE }]), m); assert.ok(card(m), m);
+  }
+  for (const m of ["yes, once the checks pass, start it", "yes. If the checks pass", "yes, when I'm back", "yes, once CI is green", "yes, once Dana's back", "yes, after the review, thanks", "yes, once you're done here", "yes, after you finish this", "yes, once the checks pass, and use the small fixture", "yes, but not until Dana is back", "yes, after the release", "yes, as soon as Dana is back", "yes, unless the checks fail", "yes, tomorrow please", "yes, but not today", "yes, maybe", "yes, continue here", "yes, but no new workspace", "yes, use the old one", "yes, without a new workspace", "start it tomorrow"]) {
+    assert.equal(startApproval(m, ONE), null, m); assert.equal(startAsk([{ message: m, proposal: ONE }]), null, m); assert.equal(card(m), null, m); assert.equal(free(m), null, m);
+  }
+  assert.ok(startApproval("yes, and continue here with the review", ONE));
+  for (const label of ["Yes, before the release", "Yes, and once it's up send the link", "Yes, maybe with the newer model"]) assert.deepEqual(picked(label)?.keys, ["ACME-12"], label);
+  for (const label of ["Yes, start it today", "New workspace, don't continue here"]) assert.deepEqual(picked(label)?.keys, ["ACME-12"], label);
+  // The issue behind "but" or "except" is the one that isn't meant.
+  for (const m of ["all but ACME-14", "both, except for ACME-14"]) assert.equal(startApproval(m, TWO), null, m);
+  assert.equal(startApproval("all but #14", "Should I start a new workspace for each of acme/app#12 and acme/app#14?"), null);
+  assert.deepEqual(startApproval("sure, but not ACME-14", TWO)?.keys, ["ACME-12"]);
+});
+
+test("typed on a question: a request with a condition waits, and an instruction about here or a new workspace by name doesn't stop it", () => {
+  const starts = (title: string, typed: string, other = false) => !!startAsk([{ message: answerMessage({ id: "Q1", title, options: other ? [{ letter: "A", label: "Later" }] : [] } as never, other ? "other" : typed, other ? typed : undefined), proposal: "" }]);
+  const ONE = "Should I start a new workspace for ACME-12?", NEXT = "What next for ACME-12?";
+  for (const m of ["yes, start a new workspace for ACME-12 once the checks pass", "start a new workspace for ACME-12, after the release", "Start a new workspace for ACME-12 tomorrow", "start a new workspace for ACME-12 once the checks pass, and use the small fixture", "start a new workspace for ACME-12 unless Dana objects", "start a new workspace for ACME-12 once I say so", "start a new workspace for ACME-12 only if Dana agrees", "start a new workspace for ACME-12 as long as CI is green", "start a new workspace for ACME-12 whenever you are done here", "start a new workspace for ACME-12 in case the build fails", "start a new workspace for ACME-12 when you have time", "go ahead with ACME-12 in a new workspace once the checks pass", "go ahead with ACME-12 in a new workspace when I'm back", "go ahead with ACME-12 in a new workspace tomorrow", "start a new workspace for ACME-12, first wait for Dana", "start a new workspace for ACME-12 and let it begin once CI is green", "start a new workspace for ACME-12; maybe", "start a new workspace for ACME-12 and not before Monday", "start a new workspace for ACME-12 and not today", "open a new workspace for it once the checks pass", "yes, start a new workspace for it if CI is green", "start a new workspace for ACME-12 on Monday", "start a new workspace for ACME-12 pending the review"]) for (const q of [ONE, NEXT]) assert.equal(starts(q, m), false, m);
+  for (const m of ["yes, start a new workspace for ACME-12", "start a new workspace for ACME-12 before the release", "start a new workspace for ACME-12 and send me the link once it's up", "start a new workspace for ACME-12, and once the checks pass merge it", "start a new workspace for ACME-12, then merge it once the checks pass", "go ahead with ACME-12 in a new workspace"]) for (const q of [ONE, NEXT]) assert.equal(starts(q, m), true, `${q} ${m}`);
+  for (const other of [false, true]) {
+    for (const m of ["yes, and continue here with the review", "yes, and send it here", "yes, and keep the old workspace", "yes, and use the same branch", "yes, and keep working here on the review", "yes, I'll stay here with the review", "yes, use the small fixture"]) assert.equal(starts(ONE, m, other), true, m);
+    for (const m of ["yes, continue here", "yes, but do it here", "yes, in this workspace", "no new workspace", "do it here", "yes, and here", "yes, and in this workspace", "yes, and no new workspace", "yes, do it here with the small fixture", "yes, do it here using the small fixture", "yes, do it here on the same branch", "yes, here with the small fixture", "yes, and do it in this workspace with the small fixture", "yes, do it here with what's there", "sure, but I don't want a new workspace", "yes, but I don't need a new workspace", "ok, but we don't need a new one", "yes, I don't want to wait", "yes, but I don't need a new workspace right now", "yes, but I don't need a new workspace for ACME-12", "yes, but we don't want a new workspace at all", "yes, do it here so I can watch", "yes, do it here since it's small", "yes, do it here today", "yes, do it in this chat with the small fixture"]) { assert.equal(starts(ONE, m, other), false, m); assert.equal(startApproval(m, ONE), null, m); }
+  }
+  assert.equal(starts(NEXT, "yes"), false, "a bare yes to something else");
+  // Without options any word that refuses something makes it a card too; elsewhere it is an instruction.
+  for (const m of ["yes, but I don't want the old workspace touched", "yes, but I don't need a second one for the docs", "yes, no rush", "yes, but not with Opus", "yes, use Sonnet instead", "yes, I'd rather have the small fixture", "yes, but never touch the importer", "start a new workspace for ACME-12 without the docs"]) assert.equal(starts(ONE, m), false, m);
+  for (const m of ["yes, but I don't want the old workspace touched", "yes, but I don't need a second one for the docs", "yes, no rush", "yes, use Sonnet instead"]) assert.deepEqual([starts(ONE, m, true), !!startApproval(m, ONE)], [true, true], m);
+  // Without options a yes waits for whatever may be a condition; under Something else and in the chat it is read as before.
+  for (const m of ["yes unless Dana objects", "yes, only if Dana agrees", "yes as long as CI is green", "yes on Monday", "do it unless Dana objects", "yes, send me the plan and start it once I say so", "yes, when you can", "yes. If it fails, tell me"]) assert.deepEqual([starts(ONE, m), starts(ONE, m, true), !!startApproval(m, ONE)], [false, true, true], m);
+  for (const m of ["yes", "yes please", "yes, start it", "yes, use the small fixture", "yes, before the release", "yes, and send me the link once it's up", "yes, then merge it once the checks pass", "yes, let me know when it's done"]) assert.equal(starts(ONE, m), true, m);
+});
+
+test("the apostrophe of a phone or an editor is one, and quotes around words stay quotes", () => {
+  const ONE = "Should I start a new workspace for ACME-12?";
+  for (const sign of SIGNS) {
+    assert.equal(plainApostrophes(`don${sign}t, #12${sign}s, I${sign}ll`), "don't, #12's, I'll");
+    for (const m of [`yes, and don${sign}t start it yet`, `ok but don${sign}t start yet`]) assert.equal(startApproval(m, ONE), null, m);
+    assert.ok(startApproval(`yes, it${sign}s fine`, ONE));
+  }
+  for (const text of ["\u2018merge it\u2019", "say \u2018yes\u2019 or \u2018no\u2019", "run `build` now", "the users\u2019 list"]) assert.equal(plainApostrophes(text), text);
 });
 
 test("a request put off in the same message takes back an earlier one too", () => {

@@ -18,7 +18,8 @@ import type { Verb } from "../server/their-word";
 import { Store } from "../server/store";
 import { TheirWord } from "../server/their-word-gate";
 import { DEVELOPER } from "../shared/actor";
-import { closeAsk, OTHER, type Question } from "../shared/questions";
+import { answerMessage, closeAsk, OTHER, type Question, questionSchema } from "../shared/questions";
+import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { applyChange, emptyPrWorkflowConfig, workflowFor } from "../shared/workflows";
 import { clock, pr, workspace } from "./fixtures";
 import { tempDir, testStore } from "./support/store-temp-dir";
@@ -34,12 +35,12 @@ type Steps = Record<string, "agent" | "ask">;
 async function world(t: TestContext, o: { people?: { login: string; name: string }[]; config?: Config; steps?: Steps; mine?: (key: string) => boolean | null; followed?: boolean; git?: FactDeps["git"]; mergeLabels?: string[] } = {}) {
   const dir = await tempDir(t, "pr-shell-guard-"), store = testStore(Store, dir);
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr()], ...(o.followed === false ? { enable_tracking: false } : {}) })]; });
-  const w = { now: clock, chat: [] as { text: string; id: string }[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[], saved: [] as unknown[], /** While a press is at it, once it began. */ during: null as null | (() => Promise<void>) };
+  const w = { now: clock, chat: [] as { text: string; id: string; at?: number; agent?: string }[], unread: false, /** What Follow-up sent, and for whom. */ ledger: [] as { agentId: string; messageId: string; by: string; at: string }[], family: [] as string[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[], saved: [] as unknown[], /** While a press is at it, once it began. */ during: null as null | (() => Promise<void>) };
   const add = (n: number, more: Partial<PrFact> = {}) => { w.prs.push({ key: key(n), open: true, draft: true, headBranch: `branch-${n}`, ...more }); };
   add(1, { headBranch: "login" });
   const word = new TheirWord({
-    directory: dir, applies: async () => false, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false } as never,
-    read: async (_id, limit) => ({ entries: w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(clock - 60_000 + i).toISOString(), turnId: "t1", item: { type: "user_message", text: l.text, messageId: l.id } })).slice(-limit), start: true }) as never,
+    directory: dir, applies: async () => false, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => w.ledger, defer: async () => false, session: async () => false, schedule: async () => false } as never,
+    read: async (id, limit) => { if (w.unread) throw new Error("Timeout"); const all = w.chat.filter(l => (l.agent ?? ME) === id); return { entries: all.map((l, i) => ({ seqStart: i, timestamp: new Date(l.at ?? clock - 60_000 + i).toISOString(), turnId: "t1", item: { type: "user_message", text: l.text, messageId: l.id } })).slice(-limit), start: all.length <= limit } as never; },
     known: async () => ({ workspaces: [], prs: w.prs.map(p => p.key) }), holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
   });
   const context: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((k: string) => ({ key: k })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: o.mergeLabels ?? ["land-it"], fast: [] }), saved: () => o.people ?? [{ login: "dana-k", name: "Dana Kim" }], into: async () => "main" };
@@ -47,7 +48,7 @@ async function world(t: TestContext, o: { people?: { login: string; name: string
     rest: async (_repo, path) => { w.reads.push(path); if (w.down) throw new Error("HTTP 502"); const n = Number(/issues\/(\d+)$/.exec(path)?.[1]); return n ? w.issues.includes(n) ? { state: "open" } : { state: "open", draft: true, pull_request: {} } : []; },
     git: o.git ?? (async (f, args) => args[0] === "symbolic-ref" ? w.branch : args[0] === "rev-parse" && args[1] === "--show-toplevel" && f.startsWith(CWD) ? `${CWD}\n` : null) });
   const workflow = async (repo: string) => ({ ...workflowFor(w.config, repo, ["sam"]).workflow, ...(w.steps ? { steps: w.steps } : {}) }), mine = async (k: string) => o.mine ? o.mine(k) : true;
-  const gate: StepGate = new StepGate({ answers: { prepare: async () => { throw new Error("No answers here"); }, use: async () => false, sent: async () => undefined, done: async () => undefined, newest: async () => null } as never, assistant: async () => false, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now, mine, workflow, word: (c, act, work, as) => word.run(c, act, work, as), freeze: (_w, args) => cards.freeze(crypto.randomUUID(), "pr_step", args) });
+  const gate: StepGate = new StepGate({ answers: { prepare: async () => { throw new Error("No answers here"); }, use: async () => false, sent: async () => undefined, done: async () => undefined, newest: async () => null } as never, assistant: async () => false, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now, mine, workflow, word: (c, act, work, as) => word.run(c, act, work, as), saidNo: (...a) => word.saidNo(...a), family: async () => w.family.map(agent => ({ agent, holder: null })), freeze: (_w, args) => cards.freeze(crypto.randomUUID(), "pr_step", args) });
   const made = () => new PrShellGuard({ always: async change => { w.saved.push(change); w.steps = { ...w.steps, ...change.steps }; }, facts, gate, workflow, mine, context, permissions: new StepPermissions(dir, () => w.now), log: l => w.logs.push(l), now: () => w.now });
   let guard = made();
   const cards: CardActs = new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
@@ -61,7 +62,8 @@ async function world(t: TestContext, o: { people?: { login: string; name: string
   const run = async (command: string, agent = ME, cwd = CWD, more: { id?: string; repo?: string } = {}, gone?: () => boolean) => { const a = await guard.check({ agent, command, cwd, ...more }, gone); return a.allow ? null : a.reason; };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
   const press = async (id: string, choice = "A") => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); await cards.run(id); await cards.settle(); };
-  return { dir, w, store, workspace: async () => (await store.snapshot()).workspaces[0]!, facts, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
+  /** Carries out an answer that is there already. */ const redo = async (id: string) => { await cards.run(id); await cards.settle(); };
+  return { redo, dir, w, store, workspace: async () => (await store.snapshot()).workspaces[0]!, facts, add, run, questions, press, say: (text: string, more: { at?: number; agent?: string } = {}) => { w.chat.push({ text, id: `msg_${more.at ?? 1766000000000}_line${w.chat.length}`, ...more }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
 }
 
 test("what is no step on a pull request always runs, whatever is down", async t => {
@@ -604,6 +606,142 @@ test("Not now holds for the shell too, and Allow once says when the pull request
   assert.ok(await f.run("gh pr comment 1 -b x"));
 });
 
+const answer = (f: Awaited<ReturnType<typeof world>>, id: string, choice: string, ms: number) => f.store.mutateWorkspace("workspace", w => { developerAnswer(w, id, choice, undefined, "send", clock + ms); });
+/** Closing #1 is allowed, and not used yet. */
+const pressed = async (t: TestContext, more: number[] = []) => { const f = await world(t); for (const n of more) f.add(n); await f.run("gh pr close 1"); await f.press("Q1"); return f; };
+const CLOSE = "gh pr close 1", CLOSE_TWO = "gh pr close 1 && gh pr close 2";
+
+test("a no after the press ends it: on another agent's card, in any workspace, and on a card for several pull requests", async t => {
+  const f = await pressed(t);
+  await f.run(CLOSE, "helper-agent"); await answer(f, "Q2", "B", 1_000);
+  assert.match((await f.run(CLOSE))!, /already said not now to this \(Q2\)/);
+  const g = await pressed(t, [2]);
+  await g.run(CLOSE_TWO); await answer(g, "Q2", "B", 1_000);
+  assert.match((await g.run(CLOSE))!, /the developer has the card \(Q3\)/);
+  const h = await pressed(t);
+  await h.run(CLOSE, "helper-agent"); await answer(h, "Q2", "B", 1_000);
+  const [, no] = await h.questions();
+  await h.store.mutate(s => { s.workspaces[0]!.questions.pop(); s.workspaces.push(workspace({ id: "elsewhere", questions: [no!] })); });
+  assert.match((await h.run(CLOSE))!, /the developer has the card/, "the no is in another workspace");
+});
+
+test("a no after the press ends it: in the developer's own words, to this agent or one above it, for good", async t => {
+  for (const [text, agent] of [["Don't close #1", ME], ["don't do that yet", ME], ["Don't close #1", "lead"]] as const) {
+    const f = await pressed(t); f.w.family = ["lead"];
+    f.say(text, { at: clock + 1_000, agent });
+    assert.match((await f.run(CLOSE))!, /the developer has the card \(Q2\)/, text);
+    f.w.chat = [];
+    assert.ok(await f.run(CLOSE), "also once that message is too far back to be read");
+  }
+});
+
+test("what is no such no leaves the press: one from before it, about another pull request, or words about the work", async t => {
+  for (const [text, at] of [["Don't close #1", -1_000], ["Don't close #2", 1_000], ["Fix the login test too", 1_000], ["thanks!", 1_000], ["Is the login page done?", 1_000]] as const) {
+    const f = await pressed(t, [2]); f.say(text, { at: clock + at });
+    assert.equal(await f.run(CLOSE), null, text);
+  }
+  const f = await pressed(t); await f.run("gh pr reopen 1"); await answer(f, "Q2", "B", 1_000);
+  assert.equal(await f.run(CLOSE), null, "a no to another step");
+});
+
+test("a sentence that can't be read ends a press where it names the pull request, as it ends an order", async t => {
+  for (const text of ["Keep #1 open", "#1 should stay open", "I'll close #1 myself", "closing #1 was a mistake", "I changed my mind about #1", "\u05d0\u05dc \u05ea\u05e1\u05d2\u05d5\u05e8 \u05d0\u05ea #1", "Should #1 really be closed?", "#1?", "yes, #1 was a mistake", "#1, that was a mistake", "Yes, #1. Keep #1 open", "yes, #1 when the checks are green", "#1 when it's ready", "#1 once ci passes", "yes #1 after the tests pass", "ok #1 if green", "#1 as soon as it's approved"]) {
+    const f = await pressed(t); f.say(text, { at: clock + 1_000 });
+    assert.match((await f.run(CLOSE))!, /\(Q2\)/, text);
+    const g = await world(t); g.say("Close #1", { at: clock - 2_000 }); g.say(text, { at: clock + 1_000 });
+    assert.ok(await g.run(CLOSE), `${text}, after an order`);
+  }
+  const f = await pressed(t, [2]); f.say("Keep #2 open", { at: clock + 1_000 });
+  assert.equal(await f.run(CLOSE), null, "it is about another one");
+});
+
+test("a yes, thanks or the order again leaves the press, also where it names the pull request", async t => {
+  for (const text of ["yes", "yes, #1", "ok #1", "#1", "yes for #1", "go ahead with #1", "do it for #1", "thanks for #1", "thank you for closing #1", "thanks, #1 looks good", "close #1", "Close #1 please", "yes, close #1", "please close #1, thanks", "can you close #1?", "close #1 and #2"]) {
+    const f = await pressed(t, [2]); f.say(text, { at: clock + 1_000 });
+    assert.equal(await f.run(CLOSE), null, text);
+  }
+  // On its own such a name still takes an order back, as before.
+  const f = await world(t); f.say("Close #1", { at: clock - 2_000 }); f.say("yes, #1", { at: clock + 1_000 });
+  assert.ok(await f.run(CLOSE));
+});
+
+test("a no that names one pull request leaves the press on the other alone", async t => {
+  for (const no of ["words", "card"]) {
+    const f = await world(t); f.add(2); await f.run(CLOSE_TWO); await f.press("Q1");
+    if (no === "words") f.say("Don't close #1", { at: clock + 1_000 });
+    else { await f.run(CLOSE, "helper-agent"); await answer(f, "Q2", "B", 1_000); }
+    assert.ok(await f.run(CLOSE_TWO), "not both");
+    assert.ok(await f.run(CLOSE), "not the one they named");
+    assert.equal(await f.run("gh pr close 2"), null, no);
+    assert.ok(await f.run("gh pr close 2"), "once");
+  }
+});
+
+test("a press that a no ended stays over after a later yes on another card, and Undo of a removed card brings it back", async t => {
+  const f = await pressed(t);
+  await f.run(CLOSE, "helper-agent"); await answer(f, "Q2", "B", 1_000);
+  await f.store.mutateWorkspace("workspace", w => { const q = structuredClone(w.questions[1]!); w.questions.push({ ...q, id: "Q3", answer: { ...q.answer!, choice: "A", at: new Date(clock + 2_000).toISOString() } }); });
+  assert.ok(await f.run(CLOSE), "that yes was for the other agent");
+  const g = await pressed(t);
+  await g.run(CLOSE, "helper-agent"); await g.store.mutateWorkspace("workspace", w => { dismissQuestion(w, "Q2", DEVELOPER, clock + 1_000); });
+  assert.match((await g.run(CLOSE))!, /The developer removed the card for this \(Q2\)/);
+  await g.store.mutateWorkspace("workspace", w => { undoDismiss(w, "Q2"); });
+  assert.equal(await g.run(CLOSE), null);
+});
+
+test("a no counts from the press on, also one that comes before the press is carried out", async t => {
+  const f = await world(t); await f.run(CLOSE); await f.run("gh pr comment 1 -b x");
+  f.w.now = clock + 3_000; f.say("don't close #1", { at: clock + 1_000 }); await f.press("Q1");
+  assert.ok(await f.run(CLOSE));
+  await f.press("Q2"); f.w.chat = [];
+  assert.equal(await f.run("gh pr comment 1 -b x"), null);
+});
+
+test("Follow-up's own message about a press, or about a no to another step, ends no press", async t => {
+  for (const recorded of [false, true]) for (const which of [["press"], ["no"], ["note"], ["press", "no"], ["no", "press"]]) {
+    const f = await pressed(t); await f.run("gh pr reopen 1"); await answer(f, "Q2", "B", 500);
+    const said = async (id: string, words?: string) => { const q = (await f.questions()).find(q => q.id === id)!; return answerMessage({ ...q, pressed: pressedLine(q) }, q.answer!.choice, words); };
+    const texts: Record<string, string> = { press: await said("Q1"), no: await said("Q2"), note: await said("Q1", "Don't ask me again for this one") };
+    f.say(which.map(w => texts[w]!).join(ENVELOPE_SEPARATOR), { at: clock + 1_000 });
+    if (recorded) f.w.ledger.push({ agentId: ME, messageId: f.w.chat.at(-1)!.id, by: "developer", at: new Date(clock + 1_000).toISOString() });
+    assert.equal(await f.run(CLOSE), null, `${which.join()}, ${recorded}`);
+  }
+});
+
+test("a no typed on a question without options ends a press, and a yes there doesn't", async t => {
+  const typedOn = async (text: string, agent = ME) => {
+    const f = await pressed(t); f.w.family = ["lead"];
+    const q = questionSchema.parse({ id: "Q7", title: "Anything left", question: "Is anything left to do?", askedBy: agent, askedAt: new Date(clock).toISOString(), mode: "work-around", options: [] });
+    await f.store.mutateWorkspace("workspace", w => { w.questions.push(q); developerAnswer(w, "Q7", text, undefined, "send", clock + 1_000); });
+    const a = (await f.questions()).at(-1)!.answer!;
+    f.w.chat.push({ text: answerMessage(q, a.choice, a.words), id: "sent-7", at: clock + 1_000, agent });
+    f.w.ledger.push({ agentId: agent, messageId: "sent-7", by: "developer", at: new Date(clock + 1_000).toISOString() });
+    return f.run(CLOSE);
+  };
+  const more = " Somebody has to read the numbers in the second table again.".repeat(4);
+  for (const no of ["Don't close #1", "Don't close #1 \u2014 not yet", "B \u2014 don't close #1", "Keep #1 open", `Don't close #1.${more}`]) {
+    assert.match((await typedOn(no))!, /the developer has the card/, no);
+    assert.ok(await typedOn(no, "lead"), `${no}, to the one above`);
+  }
+  for (const other of ["yes", "yes, close #1", "Don't close #2", "The docs are still open"]) assert.equal(await typedOn(other), null, other);
+});
+
+test("a new press after the no counts", async t => {
+  const f = await pressed(t); f.say("Don't close #1", { at: clock + 1_000 });
+  assert.match((await f.run(CLOSE))!, /\(Q2\)/);
+  f.w.now = clock + 2_000; await answer(f, "Q2", "A", 2_000); await f.redo("Q2");
+  assert.equal(await f.run(CLOSE), null);
+});
+
+test("a chat that can't be read uses nothing up, and one not kept back to the press is asked about again", async t => {
+  const f = await pressed(t);
+  f.w.unread = true; assert.match((await f.run(CLOSE))!, /couldn't check just now whether it may\. Try again in a minute/);
+  assert.equal((await f.questions()).length, 1, "and there is no second card for it");
+  f.w.unread = false; assert.equal(await f.run(CLOSE), null);
+  const g = await pressed(t); for (let i = 0; i < 1_300; i++) g.say("thanks", { at: clock + 1_000 + i });
+  assert.match((await g.run(CLOSE))!, /\(Q2\)/);
+});
+
 test("a removed card holds for the shell too, until Undo", async t => {
   const f = await world(t);
   await f.run("gh pr close 1");
@@ -825,4 +963,14 @@ test("what is over leaves the permissions file by itself", async t => {
   await next.start(); assert.equal(await rows(), 1);
   now += 1_001;
   await until(async () => await rows() === 0);
+});
+
+test("a chat that can't be read back to an older press ends that one, and leaves a newer one", async t => {
+  const f = await pressed(t, [2]);
+  f.w.now = clock + 60_000; await f.run("gh pr close 2"); await answer(f, "Q2", "A", 60_000); await f.redo("Q2");
+  for (let i = 0; i < 1_300; i++) f.say("thanks", { at: clock + 1_000 + i });
+  assert.ok(await f.run(CLOSE_TWO), "there may be a no to the older one");
+  f.w.chat = [];
+  assert.equal(await f.run("gh pr close 2"), null, "the newer press stands");
+  assert.ok(await f.run(CLOSE), "the older one is over");
 });
