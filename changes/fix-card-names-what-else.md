@@ -1,0 +1,1 @@
+- The card for a big change to the PR workflow always says when it changes other settings too, such as the merge queue.
