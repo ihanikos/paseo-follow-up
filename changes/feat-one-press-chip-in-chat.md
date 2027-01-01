@@ -1,1 +1,0 @@
-- A chip on the Assistant's row picks its option on the card in the Assistant's chat when that is open beside it, instead of opening a second card.

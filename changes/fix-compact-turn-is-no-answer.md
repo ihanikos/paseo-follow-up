@@ -1,1 +1,0 @@
-- Your questions: a question that reaches an agent while its chat is being compacted keeps waiting for the real answer, instead of being marked as answered in the agent's own chat.

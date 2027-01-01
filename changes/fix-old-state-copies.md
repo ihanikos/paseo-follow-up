@@ -1,1 +1,0 @@
-- Follow-up uses less memory between its checks: it no longer keeps older copies of what it knows about your workspaces.

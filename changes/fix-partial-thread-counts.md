@@ -1,1 +1,0 @@
-- When GitHub fails halfway through a long list of comments, the pull request's page keeps the full counts and reads again.

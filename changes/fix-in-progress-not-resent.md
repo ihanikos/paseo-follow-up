@@ -1,1 +1,0 @@
-- A message your agent answered "already on it" no longer comes back a minute later with nothing changed on GitHub. It waits until the pull request changes, its checks finish or the agent's work ends, two hours at most.

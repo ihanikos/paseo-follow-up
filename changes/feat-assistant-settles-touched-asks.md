@@ -1,1 +1,0 @@
-- When your message to the Assistant is about one of its open questions, it is now told which one, so it can mark it as answered right then, and a question you already answered doesn't stay under Asks you.

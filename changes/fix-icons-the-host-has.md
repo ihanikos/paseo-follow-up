@@ -1,1 +1,0 @@
-- The GitHub button on a pull request that also opens on Graphite has its icon.

@@ -1,1 +1,0 @@
-- Dispatch has Send as is: the agent gets only what you wrote, nothing added. When you type words it is the first button, and Create PR the second.

@@ -1,2 +1,0 @@
-- Fixed: a part number in a PR's title, like "#10", is no longer a link to that PR. Issue keys still are.
-- A stacked PR says how many approvals it needs, as its base branch asks, when another PR on the page tells it.

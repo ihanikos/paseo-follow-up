@@ -1,1 +1,0 @@
-- Settings lines up again when Paseo knows more than one host: every row starts at the same place, with one frame and room between the groups.

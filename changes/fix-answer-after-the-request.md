@@ -1,1 +1,0 @@
-- When a reviewer asks for changes a second time, your pull request reads as yours to fix again. Replies you wrote before that review no longer count as the answer to it.

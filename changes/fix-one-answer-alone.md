@@ -1,1 +1,0 @@
-- After you dismiss prepared answers, a comment that is edited can be answered again right away, and Undo still brings the dismissed answers back.

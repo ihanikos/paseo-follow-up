@@ -1,1 +1,0 @@
-- Open in terminal no longer goes missing from a command's card after you reload Paseo on a chat.

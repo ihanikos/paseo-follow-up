@@ -1,1 +1,0 @@
-- Slack setup: Slack refused the app because of the dot in "Follow-up · alice". It is now called "Follow-up (alice)", and creating it without a name asks first and says why one helps.

@@ -1,1 +1,0 @@
-- Restarting Paseo a few minutes after a Follow-up update no longer makes Follow-up go back to the old version. This helps from the first update after 2.12.0 on.

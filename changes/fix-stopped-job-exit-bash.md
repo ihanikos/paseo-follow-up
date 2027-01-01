@@ -1,1 +1,0 @@
-- A background job that is stopped just as it finishes keeps its own exit code. On systems where `sh` is bash it could be recorded with a wrong one.

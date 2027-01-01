@@ -1,1 +1,0 @@
-- A failed check is no longer missed when an older run of the same workflow skipped that job.

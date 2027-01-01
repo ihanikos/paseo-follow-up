@@ -1,1 +1,0 @@
-- Pull requests: with Summaries on, each stack gets a short name in plain words, written in the background from its pull requests' titles. A name your agent registered in words stays.

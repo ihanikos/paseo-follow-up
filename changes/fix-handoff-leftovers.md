@@ -1,1 +1,0 @@
-- After Follow-up restarts, Settings shows when each background job and GitHub read really last worked or failed, and the reason of its latest failure.

@@ -1,1 +1,0 @@
-- A failed check or review comment on a PR goes to the agent that opened it, also when your main agent registered the PR. Before, that agent had to register it itself.

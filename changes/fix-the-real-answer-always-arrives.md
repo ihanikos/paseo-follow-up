@@ -1,1 +1,0 @@
-- An agent's real answer always reaches you, also when something else it wrote was taken for the answer first. A report about other work no longer counts as the answer.

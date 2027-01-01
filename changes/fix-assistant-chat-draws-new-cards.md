@@ -1,1 +1,0 @@
-- When a start you pressed doesn't go through, its new card is now in the Assistant's chat too, right under the message about it.

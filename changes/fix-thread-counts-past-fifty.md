@@ -1,1 +1,0 @@
-- A pull request with more than 50 review comments counts all of them, so its resolved count and its section are right.

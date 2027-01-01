@@ -1,1 +1,0 @@
-- The Assistant asks you before it adds any label whose name or description says that it merges the pull request.
