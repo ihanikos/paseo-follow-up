@@ -72,7 +72,7 @@ test("copy, Summary, main agent and Stop following", () => {
     const change = () => controlWorkspace({ workspaces: [structuredClone(roots)] } as never, { workspaceId: roots.id, mainAgentId: id });
     if (offered) assert.equal(change().mainAgentId, id); else assert.throws(change, /isn't one of this workspace's root agents/);
   }
-  assert.ok(!rowMenu({ ...base, s: { ...s, agentId: "main-agent", agent: "Main" } }).find(x => x.key === "tidy")!.items.some(i => i.action === "make_main"), "already main");
+  assert.ok(!makeMain(workspace({ mainAgentId: "a2", contributorAgentIds: ["a2"] }), "a2"), "already main, also while the list still names it beside the main one");
   assert.ok(!flatItems(rowMenu({ ...base, w: workspace({ enable_tracking: false }) })).some(i => i.action === "stop_following"));
   assert.ok(!flatItems(rowMenu({ ...base, canAsk: false })).some(i => i.action === "ask_overseer"));
 });
