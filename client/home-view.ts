@@ -168,7 +168,13 @@ export function createHomeExtras(client: PluginClientContext) {
     queue = kept.queue ?? NO_QUEUE; alerts = kept.alerts ?? []; compass = kept.compass ?? {}; if (kept.usage) usage = kept.usage; helperOnly = kept.helperOnly ?? [];
   };
   // On the phone the records arrive a moment later (invariant 873): drawn then, unless the feed answered first.
-  const recalled = recallLastKnown("home", keptHome, kept => { if (stopped || heard) return; heard = true; seedKept(kept); emit(); });
+  const recalled = recallLastKnown("home", keptHome, kept => { if (stopped || heard) return; heard = true; seedKept(kept); emit(); }, () => {
+    if (stopped || fed) return;
+    heard = false; priorities = []; rank = null; overseer = null; context = []; notes = []; dispatches = []; prStatsOn = false;
+    queue = NO_QUEUE; alerts = []; compass = {}; usage = NO_USAGE; helperOnly = []; emit();
+  });
+  /** The feed answered (kept values don't count). */
+  let fed = false;
   let heard = !!recalled.value;
   if (recalled.value) seedKept(recalled.value);
   const offKeep = registerLastKnown("home", () => heard
@@ -249,7 +255,7 @@ export function createHomeExtras(client: PluginClientContext) {
       if ("part" in sent && (!homeHeld || sent.seq !== (homeHeld.seq ?? 0) + 1)) { if (homeHeld) { homeHeld = null; home?.resubscribe(); } return; }
       const event = homeHeld = "part" in sent ? { ...applyHomePart(homeHeld!, sent), seq: sent.seq } : sent;
       reportInstalledVersion(event.version);
-      heard = true;
+      heard = fed = true;
       priorities = event.priorities; rank = event.rank; overseer = event.overseer; day = event.day ?? null;
       contextFed = !!event.context;
       if (event.context) { setContext(event.context); contextWanted = false; } else readWanted();

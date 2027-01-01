@@ -1374,6 +1374,17 @@ export class Inbox {
     await this.flush(appends);
   }
 
+  /**
+   * The agents this host has never had: no entry here, and Paseo answered that it has no such agent. A press on one
+   * can't be done here, so it is refused instead of reading as done. An agent of a background workspace or one
+   * that just started has no entry either, but Paseo knows it; a lookup that fails or takes too long says nothing, so the press goes on.
+   */
+  private async strangers(ids: readonly string[]): Promise<ReadonlySet<string>> {
+    const { entries } = await this.store.snapshot();
+    const absent = await Promise.all(ids.filter(id => !entries[id]).map(async id => (await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about the agent in time").catch(() => undefined)) === null ? [id] : []));
+    return new Set(absent.flat());
+  }
+
   async act(input: InboxAction, actor: Actor = DEVELOPER): Promise<{ results: { agentId: string; ok: boolean; cameBack: boolean }[] }> {
     // An agent's inbox_act is recorded against every row it touched as that agent (agent parity), never the developer.
     if (actor.kind === "agent") for (const id of input.agentIds ?? []) await this.noteAction(ledgerBy(actor), id, input.action).catch(() => undefined);
@@ -1381,9 +1392,11 @@ export class Inbox {
     const results: { agentId: string; ok: boolean; cameBack: boolean }[] = [];
     const cleared: string[] = [];
     const appends: { agentId: string; brief: Brief }[] = [];
+    const strangers = await this.strangers(input.action === "unsorted_sign_off" ? [] : input.agentIds ?? []);
     await this.store.mutate(state => {
       const each = (event: (id: string) => InboxEvent) => {
         for (const agentId of input.agentIds ?? []) {
+          if (strangers.has(agentId) && !state.entries[agentId]) { results.push({ agentId, ok: false, cameBack: false }); continue; }
           const prev = peek(state.entries[agentId]) ?? newEntry(agentId);
           const ev = event(agentId);
           try { state.entries[agentId] = reduce(prev, ev, at); results.push({ agentId, ok: true, cameBack: false }); }

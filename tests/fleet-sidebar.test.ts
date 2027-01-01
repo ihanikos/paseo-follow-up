@@ -82,6 +82,30 @@ test("the merged stores change when any copy changes, and only then", () => {
   off();
 });
 
+test("an agent's actions go to the host Paseo names for its workspace, also while an older copy draws its row", async () => {
+  // Beta runs an older Follow-up that draws alpha's agents too: one from its Needs you, one from its followed workspaces.
+  const own = fakeCopy("copy-alpha", "srv-alpha", "dev-box", [], [], []);
+  const older = fakeCopy("copy-beta", "srv-beta", "build-box", [lite("wks_a1", "acme checkout"), lite("wks_a2", "acme search")], ["wks_a2"], [{ agentId: "agt_a1", workspaceId: "wks_a1" }, { agentId: "agt_b1", workspaceId: "wks_b1" }, { agentId: "agt_b2", workspaceId: "wks_background" }]);
+  (older.copy.sources.live.all()[0] as { mainAgentId: string }).mainAgentId = "agt_a2";
+  const named: Record<string, string> = { wks_a1: "srv-alpha", wks_a2: "srv-alpha", wks_b1: "srv-beta" };
+  const fleet = createFleetSources(own.copy, [own.copy, older.copy], hosts, [], null, false, id => named[id]);
+  await fleet.inbox.snooze(["agt_a1", "agt_a2", "agt_b1", "agt_b2"], "next-event");
+  // Paseo names no host for a background workspace: the copy that draws it is asked, as before.
+  assert.deepEqual([own.calls, older.calls], [["snooze:agt_a1,agt_a2"], ["snooze:agt_b1,agt_b2"]]);
+});
+
+test("a Read sent past an older copy's row carries that row's seq, with mute too", async () => {
+  const own = fakeCopy("copy-alpha", "srv-alpha", "dev-box", [], [], []);
+  const older = fakeCopy("copy-beta", "srv-beta", "build-box", [], [], [{ agentId: "agt_a1", workspaceId: "wks_a1" }]);
+  (older.copy.sources.inbox.rows()[0] as { seq: number }).seq = 1;
+  const got: unknown[] = [];
+  (own.copy.sources.inbox as { signOff: unknown }).signOff = async (ids: string[], options: unknown) => { got.push([ids, options]); };
+  const fleet = createFleetSources(own.copy, [own.copy, older.copy], hosts, [], null, false, () => "srv-alpha");
+  await fleet.inbox.signOff(["agt_a1"]); await fleet.inbox.signOff(["agt_a1"], { muteTurn: true });
+  assert.deepEqual(got, [[["agt_a1"], { seqs: { agt_a1: 1 } }], [["agt_a1"], { muteTurn: true, seqs: { agt_a1: 1 } }]]);
+  assert.deepEqual(older.calls, []);
+});
+
 test("every row action goes through the copy that owns the row (fleet-sources-route-to-the-owner)", async () => {
   const fleet = createFleetSources(alpha.copy, [alpha.copy, beta.copy], hosts, plain);
   await fleet.inbox.signOff(["agt_a1", "agt_b1"]);

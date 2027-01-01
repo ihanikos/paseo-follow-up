@@ -7,6 +7,7 @@ import { Pressable, Text } from "./text";
 import { focusRing, text, type Theme } from "./kit";
 import { followUpHosts, otherHostLink, settingsHostLine } from "../shared/settings-hosts";
 import type { SidebarHost } from "../shared/sidebar-hosts";
+import { useCopyClaims } from "./copy-claims";
 import type { SettingsCategory } from "../shared/settings-nav";
 import { assistantHereLine } from "../shared/assistant-host";
 import { useAssistantFleet, useAssistantHostLabel, useAssistantNotice, type AssistantCopy } from "./assistant-host";
@@ -32,6 +33,8 @@ export type SettingsCopy = {
   subscribe(listener: () => void): () => void;
   /** The host a mounted surface of this copy was given, if any. */
   knownHost(): string | null;
+  /** `workspaceIds` holds only what this copy's own host told it (client/copy-claims.ts); absent on older copies. */
+  proven?: boolean;
   /** Opens this copy's settings (its own host's) on `category`. */
   open(category?: SettingsCategory): void;
   /** This copy's own client, bound to its host (one-assistant-on-one-host: the app tells each copy where the Assistant is). */
@@ -68,7 +71,7 @@ export function useFollowUpHosts(own: { key: string; hostId: string }) {
   // A copy's first workspace list arriving can place it, so each one re-renders this.
   const [, again] = useReducer((n: number) => n + 1, 0);
   useEffect(() => { const offs = [...reg.copies.values()].map(c => c.subscribe(again)); return () => offs.forEach(off => off()); }, [reg.version]);
-  const claims = [...reg.copies].map(([key, c]) => ({ key, workspaceIds: c.workspaceIds(), knownHost: c.knownHost() }));
+  const claims = useCopyClaims(reg.copies, all, hosts.length > 1, c => c.client?.paseo);
   return followUpHosts(hosts, all, claims, own);
 }
 

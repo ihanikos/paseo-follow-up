@@ -52,7 +52,7 @@ export function useSidebarModel(sources: HomeSources, liveModel: HomeModel): { m
   const [kept, setKept] = useState<HomeModel | null>(() => storesFilled(sources) ? null : keptModel(recallLastKnown(NAME, keptSidebarSchema(OWN_VERSION)).value));
   useEffect(() => {
     let live = true;
-    const r = storesFilled(sources) ? null : recallLastKnown(NAME, keptSidebarSchema(OWN_VERSION), v => { if (live) { const m = keptModel(v); if (m) setKept(m); } });
+    const r = storesFilled(sources) ? null : recallLastKnown(NAME, keptSidebarSchema(OWN_VERSION), v => { if (live) { const m = keptModel(v); if (m) setKept(m); } }, () => { if (live) setKept(null); });
     if (r?.value) { const m = keptModel(r.value); if (m) setKept(prev => prev ?? m); }
     const timer = setTimeout(() => setWaitedOut(true), KEPT_SIDEBAR_MAX_WAIT_MS);
     return () => { live = false; r?.cancel(); clearTimeout(timer); };

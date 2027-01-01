@@ -18,7 +18,7 @@ import { composerBox, toastPlace, type Box } from "./toast-place";
  */
 
 export { pushToast, dismissToast, notice, runAction, runUndoable, openQuestion, useQuestionOpener, hasToastHost } from "./toast-store";
-import { dismissToast, emit, holdToast, hosts, shownToasts, subscribe, undoShortcut, type KeyLike, type ToastItem } from "./toast-store";
+import { dismissToast, drawsTold, emit, holdToast, hosts, shownToasts, subscribe, undoShortcut, type KeyLike, type ToastItem } from "./toast-store";
 import { hoverTitle } from "./hover-title";
 import { LabelHost, setLabelPalette } from "./label-tip";
 import { useScaledSize } from "./type-scale";
@@ -113,7 +113,7 @@ function hostToastBottom(): number {
 /** `labels={false}`: a host inside a clipped frame (a card) never draws long-press labels, which it would cut off. */
 export function ToastHost({ theme, compact, labels = true }: { theme: Theme; compact: boolean; labels?: boolean }) {
   const [hostId] = useState(() => nextHost++);
-  useEffect(() => { hosts.push(hostId); emit(); return () => { hosts.splice(hosts.indexOf(hostId), 1); emit(); }; }, [hostId]);
+  useEffect(() => { hosts.push(hostId); emit(); const untold = drawsTold(); return () => { untold(); hosts.splice(hosts.indexOf(hostId), 1); emit(); }; }, [hostId]);
   const leader = useSyncExternalStore(subscribe, () => hosts[0] === hostId, () => false);
   // Web: every Follow-up root sits inside a clipped container (sidebar row, panel, Home), where position: fixed is
   // trapped and the toast never shows. The leader hands its theme to a layer of its own on document.body.

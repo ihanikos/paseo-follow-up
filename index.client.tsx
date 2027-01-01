@@ -209,7 +209,7 @@ export default function contribute(host: PluginClientContext) {
   const sources = { inbox, live: store, paseo: paseoWorkspaces, extras };
   // settings-name-their-host (invariant 453): with two hosts or more, each settings screen names its host and links
   // to the others' settings, which each host's own copy opens (client/settings-host.tsx).
-  const settingsCopy = registerSettingsCopy({ workspaceIds: sources.paseo.ids, subscribe: sources.paseo.subscribe, knownHost: notedHost, open: category => openSettings(category), rpc: client.rpc.bind(client) as typeof client.rpc, client });
+  const settingsCopy = registerSettingsCopy({ workspaceIds: sources.paseo.ids, subscribe: sources.paseo.subscribe, knownHost: notedHost, proven: true, open: category => openSettings(category), rpc: client.rpc.bind(client) as typeof client.rpc, client });
   const offActivity = extras.onActivity(() => { inbox.nudge(); store.nudge(); });
   // "Sign off & next" from a pill or ⌘K: the screen relays it to the host's navigation.
   const openNext = (from: string | null) => client.openScreen({ screenId: OVERVIEW, params: { next: newOneShot(), ...(from ? { from } : {}) } });
@@ -414,7 +414,7 @@ export default function contribute(host: PluginClientContext) {
     // Paseo mounts one copy's view; every copy (one per host) offers its rows to its one list (one-list-covers-every-host).
     // Its fleet entry (one-list-covers-every-host): its stores and its own host's actions, so the mounted view's one list
     // acts on this host's rows through this copy.
-    removers.push(registerSidebarSection({ workspaceIds: sources.paseo.ids, subscribe: sources.paseo.subscribe, knownHost: notedHost, noteHost: noteFleetHost, Body: sidebar.Body,
+    removers.push(registerSidebarSection({ workspaceIds: sources.paseo.ids, subscribe: sources.paseo.subscribe, knownHost: notedHost, proven: true, noteHost: noteFleetHost, Body: sidebar.Body,
       contract: FLEET_CONTRACT, fleet: { sources, rpc: client.rpc.bind(client) as typeof client.rpc, paseo: client.paseo, client, openView: openPanel, dockSide },
       // The newest copy on the page draws the whole view (version handoff).
       version: OWN_VERSION, View: sidebar }));

@@ -128,8 +128,22 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
     const at = onHost(workspaceId);
     return (at ? copies.find(c => c.hostId === at) : null) ?? copies.find(c => (!at || !c.hostId) && names(c, workspaceId)) ?? (assistantState()?.workspaceId === workspaceId ? assistant : null);
   };
-  const ownerOfAgent = (agentId: string): FleetCopy | null =>
-    copies.find(c => c.sources.inbox.rows().some(r => r.agentId === agentId) || c.sources.live.all().some(w => w.mainAgentId === agentId)) ?? (assistantState()?.agentId === agentId ? assistant : null);
+  /** A row an older copy kept of another host, while no copy is placed there: not drawn, and nothing is sent by it. */
+  const stray = (c: FleetCopy, workspaceId: string | null | undefined): boolean => {
+    const at = workspaceId ? onHost(workspaceId) : undefined;
+    return !!at && !!c.hostId && at !== c.hostId && !copies.some(x => x.hostId === at);
+  };
+  // An agent goes to the host its workspace is on too: a copy of an older Follow-up may still draw another host's rows.
+  const ownerOfAgent = (agentId: string): FleetCopy | null => {
+    for (const c of copies) {
+      const row = c.sources.inbox.rows().find(r => r.agentId === agentId), w = row ? null : c.sources.live.all().find(x => x.mainAgentId === agentId);
+      if (!row && !w) continue;
+      const id = row ? row.workspaceId : w!.id, at = id ? onHost(id) : undefined;
+      if (stray(c, id)) continue;
+      return (at ? copies.find(x => x.hostId === at) : null) ?? c;
+    }
+    return assistantState()?.agentId === agentId ? assistant : null;
+  };
   /** Splits agent ids by owner and runs `run` once per copy; unknown ids go to the mounted copy, as before. */
   const byAgent = async (ids: readonly string[], run: (c: FleetCopy, ids: string[]) => Promise<unknown> | unknown) => {
     const groups = new Map<FleetCopy, string[]>();
@@ -141,7 +155,7 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
   const plainLites = () => p.memo("plain", () => plain.map(x => dress(x.hostId, x.workspace)));
   const paseo = Object.assign(Object.create(null), lead.sources.paseo, {
     subscribe: p.subscribe, version: p.version,
-    all: () => p.memo("all", () => { const labels = labeled(); return [...copies.flatMap(c => c.sources.paseo.all().map(w => dress(c.hostId, w, labels))), ...plainLites()]; }),
+    all: () => p.memo("all", () => { const labels = labeled(); return [...copies.flatMap(c => c.sources.paseo.all().filter(w => !stray(c, w.id)).map(w => dress(c.hostId, w, labels))), ...plainLites()]; }),
     get: (id: string) => p.memo(`get:${id}`, () => { const c = ownerOf(id); const w = c?.sources.paseo.get(id); return w ? dress(c!.hostId, w) : plainLites().find(x => x.id === id); }),
     // paseo-lists-come-from-the-host: a row's archive facts from its own host; search's PRs from every host.
     details: (id: string) => ownerOf(id)?.sources.paseo.details?.(id),
@@ -154,8 +168,8 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
   const l = merged("live");
   const live = Object.assign(Object.create(null), lead.sources.live, {
     subscribe: l.subscribe, version: l.version,
-    all: () => l.memo("all", () => copies.flatMap(c => c.sources.live.all())),
-    archived: () => l.memo("archived", () => copies.flatMap(c => c.sources.live.archived())),
+    all: () => l.memo("all", () => copies.flatMap(c => c.sources.live.all().filter(w => !stray(c, w.id)))),
+    archived: () => l.memo("archived", () => copies.flatMap(c => c.sources.live.archived().filter(w => !stray(c, w.id)))),
     get: (id: string) => ownerOf(id)?.sources.live.get(id),
     revisionOf: (id: string) => (ownerOf(id) ?? lead).sources.live.revisionOf(id),
     refresh: () => copies.forEach(c => c.sources.live.refresh()),
@@ -181,14 +195,18 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
   const ib = lead.sources.inbox;
   const inbox = Object.assign(Object.create(null), ib, {
     subscribe: i.subscribe, version: i.version,
-    rows: () => i.memo("rows", () => copies.flatMap(c => c.sources.inbox.rows())),
+    rows: () => i.memo("rows", () => copies.flatMap(c => c.sources.inbox.rows().filter(r => !stray(c, r.workspaceId)))),
     heard: () => copies.every(c => !c.online || (c.sources.inbox.heard?.() ?? true)),
     subagents: () => i.memo("subagents", () => Object.assign({}, ...copies.map(c => c.sources.inbox.subagents()))),
     refresh: () => copies.forEach(c => c.sources.inbox.refresh()),
     nudge: () => copies.forEach(c => c.sources.inbox.nudge()),
     stop: () => undefined,
     dismiss: (agentId: string, undo?: boolean) => own(agentId).dismiss(agentId, undo),
-    signOff: (ids: string[], options?: { muteTurn?: boolean }) => byAgent(ids, (c, g) => c.sources.inbox.signOff(g, options)),
+    // With the seq of the row on screen: the agent's own copy may not hold it yet, and what came after it must stay.
+    signOff: (ids: string[], options?: { muteTurn?: boolean }) => {
+      const seqs = Object.fromEntries(ids.flatMap(id => { for (const c of copies) { const r = c.sources.inbox.rows().find(x => x.agentId === id); if (r) return [[id, r.seq]]; } return []; }));
+      return byAgent(ids, (c, g) => c.sources.inbox.signOff(g, { ...options, seqs }));
+    },
     snooze: (ids: string[], until: string) => byAgent(ids, (c, g) => c.sources.inbox.snooze(g, until)),
     unsnooze: (ids: string[]) => byAgent(ids, (c, g) => c.sources.inbox.unsnooze(g)),
     unsortedFlag: (ids: string[]) => byAgent(ids, (c, g) => c.sources.inbox.unsortedFlag(g)),
@@ -211,7 +229,7 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
   const extrasOf = (c: FleetCopy) => c.sources.extras as Partial<HomeSources["extras"]>;
   const byIdentity = <T>(read: () => unknown[], build: () => T) => { let held: { parts: unknown[]; value: T } | null = null;
     return () => { const parts = read(); if (held && held.parts.length === parts.length && held.parts.every((p, n) => p === parts[n])) return held.value; held = { parts, value: build() }; return held.value; }; };
-  const every = (k: "context" | "notes") => { const lists = () => copies.map(c => extrasOf(c)[k]?.() ?? null); return byIdentity(lists, () => lists().flatMap(x => (x ?? []) as unknown[])); };
+  const every = (k: "context" | "notes") => { const lists = () => copies.map(c => extrasOf(c)[k]?.() ?? null); return byIdentity(lists, () => lists().flatMap((x, n) => ((x ?? []) as { workspaceId?: string | null }[]).filter(r => !stray(copies[n]!, r.workspaceId)) as unknown[])); };
   const context = every("context"), notes = every("notes");
   const activities = () => copies.map(c => extrasOf(c).agentActivity?.() ?? null);
   const agentActivity = byIdentity(activities, () => { const all = activities(); return all.every(a => !a) ? null : Object.assign({}, ...all.map(a => a ?? {})) as Readonly<Record<string, string>>; });
