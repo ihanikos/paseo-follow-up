@@ -14,7 +14,7 @@ import { ASSISTANT_KEY, assistantRecord } from "../shared/model";
 import { newEntry } from "../shared/inbox";
 import { briefAnswer, briefSchema } from "../shared/brief";
 import { onBehalfOf } from "../shared/actor";
-import { startApproval } from "../shared/overseer";
+import { pressFor, startApproval, startAsk } from "../shared/overseer";
 import { envelopeParts, envelopeText } from "../shared/queue";
 import { channelInput } from "../shared/channel";
 import { answerMessage, chatPick, parseAnswerMessage } from "../shared/questions";
@@ -81,6 +81,51 @@ test("a-card-answer-is-the-developers: Something else in their own words counts 
   assert.equal(await f.starts("ACME-12", "yes, start a workspace for ACME-12"), true);
   await f.answer("Q2", "B"); await f.settle();
   assert.equal(await f.starts("ACME-14"), false, "Skip");
+});
+
+test("a-card-answer-is-the-developers: what they type on a question without options reads like their words in the chat", () => {
+  const said = (title: string, typed: string) => answerMessage({ id: "Q1", title, options: [] } as never, typed);
+  const starts = (title: string, typed: string) => startApproval(said(title, typed))?.keys, asks = (title: string, typed: string) => !!startAsk([{ message: said(title, typed), proposal: "" }]);
+  const ASKS = "Should I start a new workspace for ACME-12?", OTHER = "Archive the old workspace?";
+  for (const yes of ["yes", "ok", "yes, start it", "yes \u2014 use the small fixture", "go ahead\nand use the small fixture"]) {
+    assert.deepEqual(starts(ASKS, yes), ["ACME-12"], yes); assert.equal(asks(ASKS, yes), true, yes);
+  }
+  for (const no of ["no", "no \u2014 no new workspace", "don't \u2014 a new workspace is too much", "yes \u2014 but not yet"]) {
+    assert.equal(starts(ASKS, no), undefined, no); assert.equal(asks(ASKS, no), false, no);
+  }
+  // "yes" is the plain answer to any question: it starts something only where the question asks for that.
+  for (const q of [OTHER, "Should the new workspace use the small fixture?"]) { assert.equal(starts(q, "yes"), undefined, q); assert.equal(asks(q, "yes"), false, q); }
+  assert.equal(asks(OTHER, "start it"), false, "to an ordinary agent that is its own work");
+  // Named in the answer itself.
+  assert.deepEqual(starts("What next?", "Start a new workspace for ACME-13"), ["ACME-13"]);
+  assert.equal(asks("What next?", "Start a new workspace for the docs cleanup"), true);
+  assert.deepEqual(startApproval(said("What about ACME-12?", "new workspace for the docs cleanup"))?.other, ["ACME-12"], "for other work than the question's issue");
+  // An answer that keeps the work here starts nothing, typed on either kind of question or picked.
+  const EITHER = "Start a new workspace for ACME-12 or do it here?";
+  const other = (title: string, typed: string) => startApproval(answerMessage({ id: "Q1", title, options: [{ letter: "A", label: "Later" }] } as never, "other", typed));
+  for (const [title, here] of [[EITHER, "do it here"], [EITHER, "go on here"], [ASKS, "do it here"], [ASKS, "start it here"], [ASKS, "ok, do it here instead"], [ASKS, "yes, here"], [ASKS, "yes, but in this workspace"],
+    [ASKS, "yes, use the current workspace"], [ASKS, "yes \u2014 no new workspace"], [ASKS, "B \u2014 no new workspace"], [OTHER, "A \u2014 no new workspace please"]] as const) {
+    assert.equal(starts(title, here), undefined, here); assert.equal(asks(title, here), false, here); assert.equal(other(title, here), null, here);
+  }
+  for (const yes of ["yes, start it. Here is the log", "yes, not ACME-13", "yes, the notes are here: notes.md"]) assert.deepEqual(starts(ASKS, yes), ["ACME-12"], yes);
+  // Something else has the same "yes".
+  for (const q of [OTHER, "Should the new workspace use the small fixture?"]) assert.equal(other(q, "yes"), null, q);
+  assert.deepEqual(other(ASKS, "yes")?.keys, ["ACME-12"]);
+  assert.deepEqual(other("What next?", "go ahead with ACME-13 in a new workspace")?.keys, ["ACME-13"]);
+  // Another agent's answer stays another agent's.
+  const theirs = answerMessage({ id: "Q1", title: ASKS, options: [], answer: { by: "agent", agentId: "release-agent", agentTitle: "Release captain" } } as never, "yes");
+  assert.equal(startApproval(theirs), null); assert.equal(startAsk([{ message: theirs, proposal: "" }]), null);
+});
+
+test("a-card-answer-is-the-developers: a picked option that keeps the work here starts nothing, now or later", () => {
+  const title = "Where should ACME-12 go?";
+  const pick = (label: string) => {
+    const options = [{ letter: "A", label }, { letter: "B", label: "Later" }];
+    const press = pressFor("ACME-12", [{ id: "Q1", title, asks: title, options, plans: [], answer: { choice: "A", words: null, at: 1 }, used: [] }], ["Q1"]);
+    return { now: startApproval(answerMessage({ id: "Q1", title, options } as never, "A"))?.keys ?? null, later: !!press && "id" in press };
+  };
+  for (const label of ["No new workspace, do it here", "Here instead of a new workspace", "Here, not in a new workspace", "Don't start a new workspace", "Don\u2019t start a new workspace", "Continue here without a new workspace"]) assert.deepEqual(pick(label), { now: null, later: false }, label);
+  for (const label of ["New workspace", "New workspace for ACME-12, not ACME-13"]) assert.deepEqual(pick(label), { now: ["ACME-12"], later: true }, label);
 });
 
 test("a-card-answer-is-the-developers: two answers that leave as one message start both", async t => {

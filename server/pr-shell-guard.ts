@@ -185,7 +185,7 @@ const held = (s: ShellStep) => !FREE.has(s.verb) && !(s.submit && !s.submit.publ
 
 export type GuardDeps = {
   facts: ShellFacts;
-  gate: Pick<StepGate, "run" | "together">;
+  gate: Pick<StepGate, "run" | "together" | "ended">;
   workflow(repo: string): Promise<StepSettings | null>;
   mine(key: string): Promise<boolean | null>;
   context: Pick<StepContext, "saved" | "into" | "mergeLabels" | "call" | "workspace">;
@@ -244,7 +244,7 @@ export class PrShellGuard {
     const go = async (i: number): Promise<unknown> => {
       const one = acts[i];
       if (!one) { if (refused.length || gone()) throw new Stopped(); return PASSED; }
-      const once = await this.d.permissions.take(call.agent, one.act);
+      const once = await this.allowed(call.agent, one.act);
       if (once) { taken.push(once); return go(i + 1); }
       let passed = false;
       const out = await this.d.gate.run(call.agent, one.act, one.args, () => { passed = true; return go(i + 1); });
@@ -263,6 +263,15 @@ export class PrShellGuard {
       return no(refused);
     }
     return { allow: true };
+  }
+
+  /** Uses up a press that allows this step, unless they said no since. */
+  private async allowed(agent: string, act: Act): Promise<{ back(): Promise<void> } | null> {
+    const given = await this.d.permissions.look(agent, act);
+    if (!given) return null;
+    const { words, cards } = await this.d.gate.ended(agent, act, given);
+    if (words.length) await this.d.permissions.drop(agent, act, given, words);
+    return words.length || cards.length ? null : this.d.permissions.take(agent, act, given);
   }
 
   /** `gt merge` and what goes along with `gt submit` act on every pull request of the stack: a step for each, or why that can't be told. */

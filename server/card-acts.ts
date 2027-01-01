@@ -56,6 +56,17 @@ export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).f
 
 /** a-pr-step-needs-permission: a card the worker made for an agent's step (server/pr-steps-gate.ts). No agent answers, closes, replaces or makes one. */
 export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => ["pr_step", "pr_answers"].includes(String((a as { tool?: unknown } | null)?.tool)));
+/** What a step on a pull request does, from what its card compares: the verb and whom or what it names, never the commit. Null: that card is about something else. */
+export function stepIs(exact: string): string | null {
+  try { const v: unknown = JSON.parse(exact); return Array.isArray(v) && typeof v[0] === "string" && Array.isArray(v[1]) ? JSON.stringify([v[0], v[1]]) : null; } catch { return null; }
+}
+/** Whether what they answer to that card is about this step: also on a card for it on several pull requests. */
+export const answersStep = (a: Pick<FrozenAct, "items">, step: { key: string; is: string }) => a.items.some(i => i.key.toLowerCase() === step.key.toLowerCase() && stepIs(i.exact) === step.is);
+/** When the developer decided about a card, and whether that was a yes. Null: they haven't. One that closed by itself (the pull request is over, another took its place) decided nothing. */
+export function decided(q: Question): { at: number; yes: boolean } | null {
+  if (q.answer) return { at: Date.parse(q.answer.at), yes: q.answer.choice === "A" || (q.answer.choice === "C" && q.options.some(o => o.always)) };
+  return isDismissed(q) ? { at: Date.parse(q.closed!.at), yes: false } : null;
+}
 /** The same things done in the same way, whatever the card that offers them. */
 export const sameStep = (a: Pick<FrozenAct, "items" | "tool" | "args">, b: Pick<FrozenAct, "items" | "tool" | "args">) => {
   // Every change of how pull requests ship has the same name, so there it is what the call asks for, or what its card says it changes.

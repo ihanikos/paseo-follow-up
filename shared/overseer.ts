@@ -11,7 +11,7 @@ import { HOME_GROUPS, buildHome, type HomeGroupId, type PaseoWorkspaceLite, type
 import type { InboxRow } from "./inbox";
 import type { ListWorkspace as Workspace } from "./list";
 import type { Priority } from "./priorities";
-import { githubRefsIn, prRef } from "./forge";
+import { githubRefsIn, prRef, refsIn } from "./forge";
 import { keysFromBranch, linearKeyMatches, linearKeysIn } from "./about";
 import { lazySchema } from "./lazy-schema";
 import { rowChips, type RowChips } from "./row-chips";
@@ -440,6 +440,61 @@ function putOff(message: string): boolean {
   return BUT_LATER.test(m) || m.split(PLAIN_CLAUSE).flatMap(c => c.split(/[(\u2013\u2014]|\s-\s/)).map(c => c.replace(/\)/g, "").trim()).filter(Boolean).slice(1).some(c => NOT_YET.test(c));
 }
 
+/**
+ * "No new workspace", "here instead", "yes, but in this workspace": an answer that keeps the work where it is, whatever
+ * else it says. A wrong hit ("New workspace for chats without a workspace") only means that a card asks.
+ */
+const STAYS_HERE = /* @__PURE__ */ (() => {
+  const room = "(?:workspace|worktree|agent)s?", here = String.raw`(?:right )?(?:(?:in )?here|in (?:this|your|the (?:same|current|existing|old)) (?:workspace|worktree|chat))\b(?!['\u2019]s| (?:is|are)\b)`;
+  return new RegExp([
+    String.raw`\b(?:no|not|not in|no need for|without|instead of|rather than|(?:don['\u2019]?t|do not) (?:start|open|create|make|use|need|want))(?: (?:an?|any|the|its own))? (?:${NEW_WORD} )*${room}\b`,
+    String.raw`(?:^|[,;.!?\n(\u2013\u2014-]\s*|\b(?:and|but|yes|ok|okay|sure|just|please|do|start|continue|keep|go|on|ahead|stay|run|handle|leave|finish|fix|work|working|it|this|that|them) )${here}`,
+    String.raw`\b(?:re)?use (?:this|your|the (?:same|current|existing|old)) (?:workspace|worktree)\b`,
+  ].join("|"), "i");
+})();
+/** "I'll stay here", "don't do it here": about themselves, or against staying. */
+const NOT_THE_WORK = /\b(?:i['\u2019]?(?:ll|m)|i will|i am) (?:just |still )?(?:keep|keeping|stay|staying|continue|continuing|go on|working|wait)\b[^,;.!?\n]{0,60} here\b|\b(?:don['\u2019]?t|do not) (?:do|start|continue|run|keep|stay|go on)(?: (?:it|this|that|them|working))? (?:in )?here\b/gi;
+const staysHere = (words: string) => STAYS_HERE.test(words.replace(NOT_THE_WORK, ""));
+
+// a yes that isn't one: with a condition, with another answer behind it, or a question
+/** "if the checks pass", "once Dana is back", "later". */
+const WAITS = /* @__PURE__ */ (() => String.raw`(?:if|once|when|unless|until|till|after(?! all\b)|before|as soon as|provided|assuming|wait|later|tomorrow|tonight|next week|maybe|perhaps|only (?:if|when|after|once))\b`)();
+const WAITS_IN = /* @__PURE__ */ (() => new RegExp(String.raw`\b${WAITS}`))(), WAITS_FIRST = /* @__PURE__ */ (() => new RegExp(String.raw`^(?:(?:and|but|please|just|only|first|then|not)\s+)*${WAITS}`))();
+/** A sentence of its own that puts it off. One that opens with "if" or "when" mostly tells about the work. */
+const WAIT_SENTENCE = /^(?:(?:and|but|please|just)\s+)*(?:wait|later|tomorrow|tonight|next week|maybe|perhaps|once|only (?:if|when|after|once)|after(?! (?:all|that|this)\b))\b/;
+/** "Tell me when it's done" is no condition. */
+const TELL_ME = /\b(?:(?:tell|ping|message|notify) me|let me know)\b.*$/;
+/** "All good", "go with the old one": opens like a yes and is another answer. "Go with ACME-12" is a yes. */
+const OTHER_YES = /^(?:all (?:good|set|done|clear|fine)\b|go (?:to|back|over|through|without|with (?!(?:it|this|that|these|those|them|both|all|your|a new|the (?:new|recommended))\b))\b)/;
+/** One word that names an issue or a pull request, as typed or in lower case. */
+const namesOne = (word: string) => linearKeyMatches(word, { anyCase: true }).length > 0 || refsIn(word).length > 0;
+const otherYes = (part: string) => OTHER_YES.test(part) && !namesOne(/^go with (\S+)/.exec(part)?.[1] ?? "");
+/** "Leave it", "no to the workspace": a part of its own that says no. "Leave the scope broad" and "no rush" are none. */
+const DROPS = /^(?:(?:and|but|just|please|so|then|actually|oh)\s+)*(?:(?:leave|skip|drop|forget|cancel|stop) (?:it|this|that|these|those|them|both|all)(?: (?:alone|here|there|be|out|for now|as (?:it )?is))?$|(?:no|nope|nah)(?:$| to\b)|don['\u2019]?t$|hold (?:off|on)\b|never ?mind|not needed)/;
+const OLD_ONE = /\b(?:go with|use|reuse|in|into|stay (?:in|with)|stick with) (?:the|that|your|my) (?:old|existing|current|same|other) (?:one|workspace|worktree|chat|agent)\b/;
+/** "All but ACME-14": the issue named is the one that isn't meant. */
+const allBut = (message: string) => [...message.matchAll(/\b(?:but|except(?: for)?|other than|apart from)\s+(\S+)/g)].some(m => namesOne(m[1]!));
+/** The first words of a message, past "ok," and "great,". */
+const opening = (parts: readonly string[]) => (parts[0] ?? "").replace(/^(?:ok(?:ay)?|great|cool|thanks|perfect)\b[\s,]*/, "").trim() || (parts[0] ?? "");
+/**
+ * Whether what reads like a yes or a request isn't one yet, or is another answer: "yes, once the checks pass", "yes?",
+ * "all good, leave it", "do it here". Only for such a message: elsewhere the same words are about the work. A request
+ * with a condition ("start a new workspace when I'm back") is left to `startAsk`, which wants a plain one.
+ */
+function notYetAYes(message: string): boolean {
+  const m = message.toLowerCase().trim(), parts = clauses(m), yes = !!parts[0] && (YES.test(parts[0]) || YES.test(opening(parts)));
+  if (plainlyAsks(m) || !yes && !parts.some(requests)) return false;
+  if (staysHere(m) || OLD_ONE.test(m) || yes && allBut(m)) return true;
+  return m.split(/(?<=[.!?])\s+|\n+/).some((sentence, i) => {
+    if (i && yes && WAIT_SENTENCE.test(sentence)) return true;
+    const said = sentence.split(/[,;(\u2013\u2014]+|\s-\s|\s(?=but\s)/).map(p => p.replace(/[.!)]+$/, "").replace(TELL_ME, "").trim()).filter(Boolean);
+    const says = !!said[0] && (YES.test(said[0]) || YES.test(opening(said)));
+    // "Yes?" asks back.
+    if (/^(?:yes|yeah|yep|yup|ya|y|sure|ok(?:ay)?|k|go(?: ahead)?|really)\s*\?+$/.test(sentence)) return true;
+    return said.some((p, n) => DROPS.test(p) || YES.test(p) && (otherYes(p) || WAITS_IN.test(p)) || n > 0 && says && WAITS_FIRST.test(p));
+  });
+}
+
 /** The work in "spin up a separate workspace for this: <the work>"; the words themselves when they don't open so. */
 export function workAsked(words: string): string {
   const m = /^([^:\n]{3,160}):\s+(\S[\s\S]*)$/.exec(words.trim());
@@ -494,7 +549,7 @@ export function startAsk(turns: readonly AskTurn[], teams?: Teams): { index: num
       : approval.via === "card" ? cardStartsWorkspace(message, teams)
       : plainlyAsks(message) || (offersWorkspace(t.proposal) && YES.test(clauses(message)[0] ?? ""));
     if (approval && named) return { index, approval };
-    if (putOff(message)) return null;
+    if (putOff(message) || notYetAYes(message)) return null;
     if (TAKES_BACK.test((clauses(message)[0] ?? "").replace(/^(?:ok(?:ay)?|actually|hmm+|oh|and|but|please)\b[\s,]*/, ""))) return null;
   }
   return null;
@@ -514,8 +569,10 @@ const asksStart = (question: string, teams?: Teams) => {
       // Work without an issue: "Start the refunds column after all?"
       || (!issue && /^start \S/.test(c) && !SAYS_WORKSPACE.test(c))));
 };
+/** "Go ahead with ACME-13 in a new workspace". */
+const INTO_NEW = /* @__PURE__ */ (() => new RegExp(String.raw`\bin(?:to)? (?:an?|its own) (?:${NEW_WORD} )*(?:workspace|worktree)\b`, "i"))();
 /** A card decision's pick that starts a workspace: "New workspace", or a yes to a question that asks for the start (a label that asks for it itself is one too). */
-const startsWork = (label: string | null, question: string, teams?: Teams) => !!label && (/\bnew (workspace|worktree|agent)s?\b/i.test(label)
+const startsWork = (label: string | null, question: string, teams?: Teams) => !!label && !staysHere(label) && !notYetAYes(label) && (/\bnew (workspace|worktree|agent)s?\b/i.test(label)
   || (/^(yes|start|go|do it)\b/i.test(label) && /\b(start|new|workspace|worktree)\b/i.test(question) && (asksStart(question, teams) || (startKeys([label], teams).length > 0 && requests(label.toLowerCase())))));
 /** "New workspace for the docs cleanup": says what the workspace is for, and names no issue, so it isn't for the question's. */
 const forOther = (label: string | null | undefined, teams?: Teams) => !!label && !startKeys([label], teams).length
@@ -553,9 +610,15 @@ export function answeredDecisions(text: string, plans = false): AnsweredDecision
 const otherWords = (d: AnsweredDecision) => d.choice === OTHER_LABEL ? d.words ?? d.label?.replace(/^"|"$/g, "") ?? null : null;
 /** A question without options takes the answer itself as `choice`, cut at its first dash like an option from its label: whole again. */
 const freeWords = (d: AnsweredDecision) => d.choice && d.choice !== OTHER_LABEL && !/^[A-Z]$/.test(d.choice) ? [d.choice, d.label].filter(Boolean).join(" \u2014 ") : null;
-/** What the developer picked or typed on each question of one answer; `typed`: the words they wrote instead of a pick. Null: no answer of theirs. */
-export const answersOf = (text: string): { id: string; question: string; typed: string | null; /** What they wrote beside a pick. */ note: string | null; picked: string }[] | null =>
-  answeredDecisions(text, true)?.map(d => ({ id: d.id, question: d.question, typed: otherWords(d), note: d.words, picked: [freeWords(d) ?? d.label, d.words].filter(Boolean).join(". ") })) ?? null;
+/** The whole of a typed answer that reads like a pick ("B \u2014 not that one"): only the question's own options tell which it is. */
+const eitherWords = (d: AnsweredDecision) => d.label && /^[A-Z]$/.test(d.choice ?? "") ? [`${d.choice} \u2014 ${d.label}`, d.words].filter(Boolean).join("\n") : null;
+/** The words they wrote instead of a pick, on Something else or on a question without options. */
+const typedWords = (d: AnsweredDecision) => otherWords(d) ?? ([freeWords(d), freeWords(d) && d.words].filter(Boolean).join("\n") || null);
+/**
+ * What the developer picked or typed on each question of one answer; `typed`: typedWords. Null: no answer of theirs.
+ */
+export const answersOf = (text: string): { id: string; question: string; typed: string | null; /** eitherWords */ either: string | null; /** What they wrote beside a pick. */ note: string | null; picked: string }[] | null =>
+  answeredDecisions(text, true)?.map(d => ({ id: d.id, question: d.question, typed: typedWords(d), either: eitherWords(d), note: d.words, picked: [d.label, d.words].filter(Boolean).join(". ") })) ?? null;
 /** The issues an option starts, [] for work without one, or null when it starts nothing. Issues on its label win over the question's, and "not ACME-12" there takes it out (a-press-is-remembered). */
 const optionKeys = (label: string | null, asks: string, teams?: Teams): string[] | null => {
   if (!startsWork(label, asks, teams)) return null;
@@ -568,16 +631,23 @@ const optionKeys = (label: string | null, asks: string, teams?: Teams): string[]
  * The gate and the note that goes to the new agent both read this, so a skipped decision's note never goes along.
  */
 export function decisionStart(d: AnsweredDecision, teams?: Teams): string[] | null {
-  const words = otherWords(d);
-  // "Something else" reads like a chat message about that decision.
+  const words = typedWords(d);
+  // What they typed reads like a chat message about that decision.
   const own = words ? startApproval(words, d.question, teams) : null;
-  if (words !== null && !own) return null;
+  if (words !== null && (!own || staysHere(words))) return null;
+  // "yes" is the plain answer to any question, so it starts only what a picked "Yes" would, or what it says itself.
+  if (own?.via === "yes" && !startsWork("yes", d.question, teams) && !INTO_NEW.test(words!)) return null;
   return own ? own.keys ?? (forOther(words, teams) ? [] : startKeys([d.question], teams)) : optionKeys(d.label, d.question, teams);
 }
 
-/** Whether a decision answered with a start is about a workspace: never another decision in the message, or a report after it. */
-const cardStartsWorkspace = (text: string, teams?: Teams) => !!answeredDecisions(text)?.some(d =>
-  decisionStart(d, teams) && SAYS_WORKSPACE.test([d.question, d.label, d.words].join(" ").toLowerCase()));
+/**
+ * Whether a decision answered with a start is about a workspace: never another decision in the message, or a report after
+ * it. Typed on a question without options it has to ask plainly, or answer one that asks for the start, like in the chat.
+ */
+const cardStartsWorkspace = (text: string, teams?: Teams) => !!answeredDecisions(text)?.some(d => {
+  const free = freeWords(d) && typedWords(d);
+  return decisionStart(d, teams) && SAYS_WORKSPACE.test([d.question, free ?? d.label, d.words].join(" ").toLowerCase()) && (!free || plainlyAsks(free) || startsWork("yes", d.question, teams));
+});
 
 /** A Follow-up answer from the Overseer's own card: exactly the decisions answered with a start pick. */
 function cardApproval(text: string, teams?: Teams): StartApproval | null | undefined {
@@ -587,7 +657,7 @@ function cardApproval(text: string, teams?: Teams): StartApproval | null | undef
   const starts = decisions.map(d => decisionStart(d, teams));
   const keys = starts.flatMap(k => k ?? []); const unnamed = starts.some(k => k?.length === 0);
   const declined = decisions.flatMap((d, i) => starts[i] ? [] : startKeys([d.question], teams));
-  const other = decisions.flatMap((d, i) => starts[i] && forOther(otherWords(d) ?? d.label, teams) ? startKeys([d.question], teams) : []).filter(k => !keys.includes(k));
+  const other = decisions.flatMap((d, i) => starts[i] && forOther(typedWords(d) ?? d.label, teams) ? startKeys([d.question], teams) : []).filter(k => !keys.includes(k));
   if (!keys.length && !unnamed) return null;
   return { keys: unnamed ? null : [...new Set(keys)], declined: declined.filter(k => !keys.includes(k)), via: "card", ...(other.length ? { other: [...new Set(other)] } : {}) };
 }
@@ -602,7 +672,7 @@ export function startApproval(message: string | null | undefined, proposal?: str
   if (!m) return null;
   const card = cardApproval(m, teams);
   if (card !== undefined) return card;
-  if (putOff(m)) return null;
+  if (putOff(m) || notYetAYes(m)) return null;
   // "Start a new workspace for ACME-12, and don't touch the importer" declines no issue; elsewhere a "don't" says no to its whole clause.
   const plain = plainlyAsks(m);
   const declined = negatedKeys(plain ? m.split(PLAIN_CLAUSE).filter(Boolean) : clauses(m, true), teams);
@@ -615,7 +685,7 @@ export function startApproval(message: string | null | undefined, proposal?: str
     const keys = named.length ? named : proposed.length && parts.some(c => (plain || requests(c)) && ANAPHOR.test(c)) ? proposed : null;
     return { keys, declined, via: "request" };
   }
-  const first = (parts[0] ?? "").replace(/^(?:ok(?:ay)?|great|cool|thanks|perfect)\b[\s,]*/, "").trim() || (parts[0] ?? "");
+  const first = opening(parts);
   if (YES.test(first) && !NEGATION.test(first)) {
     return { keys: named.length ? named : proposed.length ? proposed : null, declined, via: "yes" };
   }

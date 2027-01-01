@@ -4,7 +4,7 @@ import { messageSender, forwardNote, isAgentNote, isDelivered, isHeard, markedMe
 import { clipText } from "../shared/clip-text";
 import { ASSISTANT_KEY, type Workspace } from "../shared/model";
 import { answersOf } from "../shared/overseer";
-import { closeAsk, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, TASK_DONE, type Question, type QuestionMode } from "../shared/questions";
+import { closeAsk, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, TASK_DONE, typedAnswer, type Question, type QuestionMode } from "../shared/questions";
 import { bareRef } from "../shared/forge";
 import { THREAD_MARK } from "../shared/agent-text.mjs";
 import { isUnproven } from "../shared/channel";
@@ -14,7 +14,7 @@ import { writeFileAtomic } from "./atomic-write";
 import { agentDid, idsOf, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
 import { BARE_COMPACT, judgedAt, maybeTheirs, replyWords, saidBefore, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
-import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
+import { coveredBy, saidNoSince, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
  * the-assistant-acts-on-their-word (docs/overseer.md): right before one of Follow-up's own tools merges, posts, closes
@@ -42,16 +42,28 @@ export type Above = { agent: string; own: readonly string[]; /** Known.ended */ 
 /** An agent that isn't the Assistant (a-pr-step-needs-permission): `own` is its workspace's open pull requests, and its words count until it is done. */
 export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; /** The agents above it, by Paseo's parent link: a word to them is one to it, about their own pull requests. */ family?: readonly Above[]; refuse(covers: readonly Cover[]): Promise<unknown> };
 
-/**
- * What was asked on a card answered in this agent's chat, by its number. Numbers repeat: every workspace counts its own
- * Q1, Q2. Null when it isn't exactly one of this agent's: the title in the answer itself then says what was asked. A
- * draft for somebody else is no part of the question. `assistant`: the running Assistant's chat, which also has the
- * questions of the one before it.
- */
-function askedIn(state: { assistant?: Workspace; workspaces?: readonly Workspace[] }, agent: string, assistant: boolean): (id: string) => string | null {
-  return id => {
+/** What an answer in one agent's chat was given on, by its number. Numbers repeat: every workspace counts its own Q1, Q2. */
+type Asked = {
+  /**
+   * What was asked, without a draft that goes to somebody else. Null when it isn't exactly one of this agent's: the title
+   * in the answer itself then says what was asked.
+   */
+  text(id: string): string | null;
+  /** Whether they typed this on a question without options. */
+  typed(id: string, words: string): boolean;
+};
+/** A title gets a capital first letter (`questionTitle`). */
+const sameWords = (title: string, question: string) => questionTitle(title.replace(/\s+/g, " ")) === questionTitle(question.replace(/\s+/g, " "));
+/** `assistant`: the running Assistant's chat, which also has the questions of the one before it. */
+function askedIn(state: { assistant?: Workspace; workspaces?: readonly Workspace[] }, agent: string, assistant: boolean): Asked {
+  const only = (id: string) => {
     const [q, more] = [state.assistant, ...state.workspaces ?? []].flatMap(w => w?.questions.filter(q => q.id === id && (q.answer || !q.closed) && (q.askedBy === agent || q.answer?.delivery.to === agent || (assistant && w === state.assistant))) ?? []);
-    return q && !more ? [q.title, q.question].filter(Boolean).join("\n") : null;
+    return q && !more ? q : null;
+  };
+  return {
+    // A step's card has the same words as title and question: they were asked once.
+    text: id => { const q = only(id); return !q ? null : sameWords(q.title, q.question) ? q.question : [q.title, q.question].filter(Boolean).join("\n"); },
+    typed: (id, words) => { const q = only(id); return !!q && typedAnswer(q, words); },
   };
 }
 
@@ -61,7 +73,7 @@ export type Read = Said & { first?: true };
  * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
  * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
  */
-export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false, tails: readonly number[] = TAILS): Promise<Read[]> {
+export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: Asked["text"] = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false, tails: readonly number[] = TAILS, typedOn: Asked["typed"] = () => false): Promise<Read[]> {
   let entries: Entry[] = [], from = 0, start = false;
   let last = 0;
   for (const limit of typeof all === "number" ? [all] : all ? tails.slice(-1) : tails) {
@@ -98,7 +110,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     const unsure = how === "maybe" || arrived === undefined;
     const before = saidBefore({ entries, start }, i, agentId, sources), own = (item as { part?: true }).part ? null : await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, before);
     // Only a longer read can tell whether an earlier message had this recording.
-    if (before.unread && !all && last !== tails.at(-1)) return theirMessages(read, agentId, sources, turn, now, questionOf, all, tails.slice(-1));
+    if (before.unread && !all && last !== tails.at(-1)) return theirMessages(read, agentId, sources, turn, now, questionOf, all, tails.slice(-1), typedOn);
     const text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
     const raw = (item as { text: string }).text, unproven = isUnproven(raw);
     if (!text && !unproven) continue;
@@ -110,7 +122,11 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
-    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
+    for (const a of answers) {
+      const typed = a.typed ?? (a.either && typedOn(a.id, a.either) ? a.either : null);
+      const asked = questionOf(a.id);
+      out.push(typed ? { id: `${id}:${a.id}`, text: typed, before: asked ?? a.question, ...(asked === null ? {} : { card: true as const }), ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
+    }
   }
   return out;
 }
@@ -284,10 +300,23 @@ export class TheirWord {
     return out;
   }
 
+  /**
+   * a-later-no-ends-a-press: the targets they said no to, to this agent or one above it, after `since` of each. A chat that
+   * can't be read back that far may hold one, so it counts as a no; one that can't be read at all throws.
+   */
+  async saidNo(caller: string, targets: readonly Target[], since: ReadonlyMap<string, number>, as: Pick<WordAs, "own" | "ended" | "family">): Promise<string[]> {
+    const known = { ...await this.d.known(), own: as.own ?? [], ended: as.ended ?? [] }, oldest = Math.min(...since.values());
+    for (const limit of [...TAILS, FAR]) {
+      const { said, cut } = await this.messages(caller, limit, as.family ?? [], false);
+      if ([...cut.values()].every(from => from <= oldest)) return targets.filter(t => saidNoSince(said, t, since.get(t.key.toLowerCase()) ?? -Infinity, known)).map(t => t.key.toLowerCase());
+    }
+    return targets.map(t => t.key.toLowerCase());
+  }
+
   /** Theirs to this agent, and with `family` to the agents above it, in the order they wrote them: a later no takes back what an earlier one allowed. `cut`: the chats with rows before these that weren't read, and when the oldest one that was is from. */
   private async messages(caller: string, all: boolean | number, family: readonly Above[], assistant: boolean): Promise<{ said: Said[]; cut: ReadonlyMap<string, number> }> {
     const cut = new Map<string, number>(), state = await this.d.store.snapshot();
-    const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), askedIn(state, agent, assistant && agent === caller), all);
+    const of = (agent: string, asked = askedIn(state, agent, assistant && agent === caller)) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), asked.text, all, TAILS, asked.typed);
     // What another agent started one with isn't the developer's: it takes nothing back that they allowed the agents above.
     const started = (said: readonly Read[], by: Above | undefined): Said[] => said.map(({ first, ...m }) => first && by ? { ...m, brief: true as const } : m);
     const own = started(await of(caller), family[0]), since = this.now() - PASSED_ON_MS;

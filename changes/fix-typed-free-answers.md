@@ -1,0 +1,1 @@
+- What you type on a question without options now counts as your own words, like Something else.

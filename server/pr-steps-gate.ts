@@ -4,16 +4,17 @@ import { z } from "zod";
 import { clipText } from "../shared/clip-text";
 import { andList, type DispatchRecord } from "../shared/dispatch";
 import { parsePrKey, prKeyUrl } from "../shared/forge";
-import type { Pr, Workspace } from "../shared/model";
+import type { Pr, State, Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
 import { alwaysStep, BATCH_STEP, stepAllowed, type PrStep, type SettableStep, type StepSettings } from "../shared/pr-steps";
-import { isDismissed, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
+import { isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
 import type { AgentTool } from "./agent-actions";
-import { actsOf, CARD_IS_THE_ASK, isStepCard, sameStep, SHELL_STEP, STAYS, type FrozenAct, type Said } from "./card-acts";
+import { actsOf, answersStep, CARD_IS_THE_ASK, decided, isStepCard, sameStep, SHELL_STEP, STAYS, type FrozenAct, type Said } from "./card-acts";
 import { markTogether } from "./step-cards-together";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
 import { HeldBack, type PrAnswers, type SeenThread } from "./pr-answers";
 import { foldName, namesOn, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
+import { namesOf, type Given } from "./step-permissions";
 import type { Above } from "./their-word-gate";
 import { SWITCH_CAN } from "./workflow-words";
 
@@ -196,7 +197,9 @@ export type StepGateDeps = {
   /** Runs `work` on the developer's word, else answers with `refuse` (TheirWord.run). */
   word(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>, as: { own: readonly string[] | null; ended?: Known["ended"]; family?: readonly Above[]; refuse(covers: readonly Cover[]): Promise<unknown> }): Promise<unknown>;
   /** What the card's press will run, in the worker's words. Throws why it can't be done. */ freeze(workspaceId: string, args: StepArgs): Promise<FrozenAct>;
-  store: { mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T> };
+  /** Which of these they said no to in their own words since (TheirWord.saidNo). */
+  saidNo(caller: string, targets: readonly Target[], since: ReadonlyMap<string, number>, as: { own: readonly string[] | null; ended?: Known["ended"]; family?: readonly Above[] }): Promise<string[]>;
+  store: { mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; snapshot(): Promise<Pick<State, "workspaces" | "assistant">> };
   mode(): Promise<QuestionMode>;
   /** The worker asked something itself. */ asked(caller: string, workspaceId: string, question: Question): void;
   now?(): number;
@@ -334,6 +337,25 @@ export class StepGate {
     if (holder && cards.some(id => { const q = holder.questions.find(q => q.id === id); return cards.length > 1 || stuck || q?.together; })) await this.d.store.mutateWorkspace(holder.id, w => markTogether(w, cards, stuck));
   }
 
+  /**
+   * a-later-no-ends-a-press: the pull requests of a step whose press is over, since the developer said no after it: on any
+   * card for that step, whoever asked, or in their own words. `given`: when each was allowed. Undo brings a removed card
+   * back, and with it the press; what they said stays said.
+   */
+  async ended(caller: string, act: Act, given: Given): Promise<{ words: string[]; cards: string[] }> {
+    const is = JSON.stringify([act.verb, namesOf(act)]), holder = await this.d.holder(caller);
+    const read = async () => {
+      const s = await this.d.store.snapshot(), cards = [...s.workspaces, ...(s.assistant ? [s.assistant] : [])].flatMap(w => w.questions.filter(q => isStepCard(q) && decided(q)));
+      return (key: string) => cards.filter(q => actsOf(q).some(a => answersStep(a, { key, is }))).map(q => ({ ...decided(q)!, by: q.askedBy }));
+    };
+    // From their press on, not from when it was carried out: a no can come in between.
+    const before = await read(), since = new Map([...given].map(([key, at]) => { const yes = before(key).filter(d => d.yes && d.by === caller && d.at <= at).map(d => d.at); return [key, yes.length ? Math.max(...yes) : at]; }));
+    const words = await this.d.saidNo(caller, act.targets, since, await this.itsPrs(caller, holder, false));
+    // The cards last, since one can be answered while the chat is read.
+    const now = await read(), cards = [...since].filter(([key, at]) => now(key).some(d => !d.yes && d.at > at)).map(([key]) => key);
+    return { words, cards };
+  }
+
   private async card(caller: string, holder: Workspace | null, args: StepArgs, always: Always | null = null): Promise<Record<string, unknown>> {
     const why = "The PR workflow doesn't let agents do this by themselves, and the developer hasn't asked for it.";
     if (!holder) return { ran: false, why, next: `${NOTHING_RAN} Follow-up doesn't follow this workspace, so there is no card for it. Tell the developer once, at the end of your turn, what you would do. ${NO_OTHER_WAY}` };
@@ -343,11 +365,9 @@ export class StepGate {
     const made = await this.d.store.mutateWorkspace(holder.id, w => {
       const cards = w.questions.filter(q => isStepCard(q) && actsOf(q).some(a => sameStep(a, frozen))), open = cards.find(isOpen);
       if (open) return { id: open.id, open: true };
-      // The newest thing the developer decided. A card that closed by itself (the pull request is over, another took its place) decided nothing.
-      const when = (q: Question) => q.answer ? Date.parse(q.answer.at) : isDismissed(q) ? Date.parse(q.closed!.at) : null;
-      const last = cards.filter(q => when(q) !== null).reduce<Question | null>((a, q) => a && when(a)! > when(q)! ? a : q, null);
-      if (last && !last.answer) return { id: last.id, declined: "removed the card for this" };
-      if (last?.answer && last.answer.choice !== "A" && !(last.answer.choice === "C" && last.options.some(o => o.always))) return { id: last.id, declined: "already said not now to this" };
+      // The newest thing the developer decided.
+      const last = cards.filter(decided).reduce<Question | null>((a, q) => a && decided(a)!.at > decided(q)!.at ? a : q, null);
+      if (last && !decided(last)!.yes) return { id: last.id, declined: last.answer ? "already said not now to this" : "removed the card for this" };
       const q = stepCard(w, frozen, caller, mode, at, always);
       w.questions.push(q);
       return { id: q.id, q: structuredClone(q) };
