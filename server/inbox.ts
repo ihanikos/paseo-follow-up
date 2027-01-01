@@ -427,6 +427,7 @@ const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspace
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
 
+type Turn = { turnId: string | null; at: number; asked?: boolean };
 /** Applies Paseo and Follow-up events to the store. The worker owns one instance. */
 export class Inbox {
   readonly store: InboxStore;
@@ -548,8 +549,10 @@ export class Inbox {
   sealed(agentId: string, briefId: string): boolean { return this.sealedBriefs.get(agentId) === briefId; }
 
   /** The current turn per agent, from turn starts, so a needs_you call is matched to the turn it was made in. */
-  /** Each running root turn: its id, when it started, and `asked`: the developer's own message started it (invariant 281). */
-  private turns = new Map<string, { turnId: string | null; at: number; asked?: boolean }>();
+  /** Each running root turn: its id, when it started, and `asked`: the developer's own message started it (invariant 281).
+   * Newest last, at most two: the next turn's start can be told before this one's end, which then finds its own by id. */
+  private turns = new Map<string, Turn[]>();
+  private setTurns(agentId: string, turns: Turn[]): void { if (turns.length) this.turns.set(agentId, turns); else this.turns.delete(agentId); }
   /**
    * a-new-card-is-in-the-chat: what Follow-up told each agent of the developer's answers since its last turn that ended by
    * itself. A turn's items start at its last message, so one that arrived before that isn't among them.
@@ -564,7 +567,7 @@ export class Inbox {
     const ms = at ? Date.parse(at) : NaN;
     return Number.isFinite(ms) ? ms + 1 : null;
   }
-  currentTurn(agentId: string): { turnId: string | null; at: number } | null { return this.turns.get(agentId) ?? null; }
+  currentTurn(agentId: string): { turnId: string | null; at: number } | null { return this.turns.get(agentId)?.at(-1) ?? null; }
 
   /**
    * The sources every brief has: the agent's needs_you for this turn and its PR state. A turn that made no needs_you
@@ -718,9 +721,10 @@ export class Inbox {
 
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
     // Before any await (invariant 1363): the end of a short turn comes while this start still reads, and takes it.
-    const turn: { turnId: string | null; at: number; asked?: boolean } = { turnId: turnId ?? null, at: this.now() };
-    this.turns.set(agent.id, turn);
-    const notItsOwn = () => { if (this.turns.get(agent.id) === turn) this.turns.delete(agent.id); };
+    const turns = this.turns.get(agent.id) ?? [], told = turnId ? turns.find(t => t.turnId === turnId) : undefined; // told twice: one turn
+    const turn: Turn = told ?? { turnId: turnId ?? null, at: this.now() };
+    if (!told) this.turns.set(agent.id, [...turns.slice(-1), turn]);
+    const notItsOwn = () => this.setTurns(agent.id, (this.turns.get(agent.id) ?? []).filter(t => t !== turn));
     if (!await this.on()) { notItsOwn(); this.live.add(agent.id); return; }
     const current = await this.turnAgent(agent);
     if (!current) { notItsOwn(); return this.helperStarted(agent.id); }
@@ -791,11 +795,13 @@ export class Inbox {
   async turnEnded(agent: InboxAgent, outcome: { kind: "completed" } | { kind: "failed"; error: { message: string } } | { kind: "canceled"; reason: string }, turnId: string | null): Promise<void> {
     // The turn's end, before any await: a next turn can start while this one's brief is built (sources).
     const endedAt = this.now();
-    this.live.delete(agent.id);
-    // Its start goes whoever it was for: left behind, a later turn whose start was missed would read it as its own. Taken
-    // here, it is never the next turn's.
-    const started = this.turns.get(agent.id);
-    this.turns.delete(agent.id);
+    // Its start goes whoever it was for: left behind, a later turn whose start was missed would read it as its own. With
+    // no id to go by it is the newest. What came before it is over; what came after it is the next turn, still live.
+    const turns = this.turns.get(agent.id) ?? [], own = turnId ? turns.findIndex(t => t.turnId === turnId) : -1;
+    const took = own < 0 && !(turnId && turns.at(-1)?.turnId) ? turns.length - 1 : own;
+    const started = turns[took], next = turns.slice(took + 1);
+    this.setTurns(agent.id, next);
+    if (!next.length) this.live.delete(agent.id);
     if (!await this.on()) return;
     const current = await this.turnAgent(agent);
     if (!current) return;
@@ -904,7 +910,7 @@ export class Inbox {
           if (this.resolved.has(key) || !await this.on()) return;
           const root = await this.root(agent);
           const question = one(request.title || request.description || request.name || "Permission requested");
-          const turn = this.turns.get(root.rootId) ?? this.turns.get(agent.id);
+          const turn = this.currentTurn(root.rootId) ?? this.currentTurn(agent.id);
           const stated = await this.sources(root.rootId, turn?.at ?? null, turn?.turnId ?? null);
           const brief = await this.creator(root.rootId, turn?.turnId ?? null, `:permission:${request.id}`, "permission", { ...stated, permission: { title: question, subagent: root.subagent ? { id: agent.id, title: root.subagent.title } : null } });
           const opens = await this.forAlert(root);
@@ -1823,7 +1829,7 @@ export class Inbox {
       quotas.set(agent.id, { provider: q.provider, resetsAt, hint: await this.quotaHintFor(agent.id) });
     }
     const row = (agent: AgentInfo, delegatedFrom: string | null, e: Entry | undefined): InboxRow => {
-      const turn = this.turns.get(agent.id);
+      const turn = this.currentTurn(agent.id);
       // A worker started mid-turn (a reload, an update) never saw this turn start: the prompt that started it (Paseo's
       // lastUserMessageAt, Follow-up's own messages included) stands in. A flag newer than that prompt stays (a turn
       // that failed after it, or one Paseo started on its own), so it only drops what a newer turn outlived

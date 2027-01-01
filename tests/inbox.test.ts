@@ -964,18 +964,52 @@ test("D3: a turn that ends, or is followed by the next, while its start is still
       assert.deepEqual([needs((await inbox.store.snapshot()).entries.main), inbox.currentTurn("main")], [["finished"], null], "the developer asked, so its Done shows");
     } finally { await done(); }
   });
-  await t.test("the next turn starts before this one's end is done", async () => {
-    const { inbox, done } = await slow();
+  // Paseo runs each event's handlers apart, and the end's comes after others: the next start can be told before it.
+  const turns = async (asks: string[], ids: (string | null)[] = ["t1", "t2"]) => {
+    let turn = 0; const says = { current: 0 };
+    const { directory, none } = fake([main]);
+    const made = await service([main], { directory: { ...directory, agent: async () => { await wait(nextRead); return main; }, turnStart: async () => asks.includes(`t${++turn}`) ? [{ type: "user_message", text: "Is the build done?" }] : [], turnItems: async () => [{ type: "assistant_message", text: "Yes" }] },
+      sources: none, briefs: { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: ids[says.current], call: { kind: "done", ask: "Nothing needed" } }) } as unknown as BriefHost });
+    nextRead = 5; await mark(made.inbox);
+    const shown = async () => needs((await made.inbox.store.snapshot()).entries.main!);
+    return { ...made, says, shown, start: (n: number) => made.inbox.turnStarted(main, ids[n]), end: (n: number) => made.inbox.turnEnded(main, { kind: "completed" }, ids[n]!) };
+  };
+  for (const first of ["the end", "the next start"]) for (const asks of ["t1", "t2"]) await t.test(`${first} is told first, the developer asked in ${asks}`, async () => {
+    const { inbox, says, shown, start, end, done } = await turns([asks]);
     try {
-      await mark(inbox);
-      await inbox.turnStarted(main, "t1");
-      nextRead = 120; // the end's first
-      const end = inbox.turnEnded(main, { kind: "completed" }, "t1"), next = inbox.turnStarted(main, "t2");
-      await Promise.all([end, next]);
-      assert.equal(inbox.currentTurn("main")?.turnId, "t2");
-      await inbox.turnEnded(main, { kind: "completed" }, "t2");
-      assert.equal(inbox.currentTurn("main"), null);
+      await start(0);
+      await Promise.all(first === "the end" ? [end(0), start(1)] : [start(1), end(0)]);
+      assert.deepEqual([inbox.currentTurn("main")?.turnId, await shown()], ["t2", asks === "t1" ? ["finished"] : []]);
+      says.current = 1;
+      await end(1);
+      assert.deepEqual([inbox.currentTurn("main"), await shown()], [null, asks === "t2" ? ["finished"] : []]);
     } finally { await done(); }
+  });
+  await t.test("a close while the next turn runs is a crash, though this one's end was told after that turn's start", async () => {
+    const { inbox, shown, start, end, done } = await turns([]);
+    try { await start(0); await start(1); await end(0); await inbox.closed(main); assert.deepEqual(await shown(), ["error"]); } finally { await done(); }
+  });
+  await t.test("whose message it was is found while its end reads the turn", async () => {
+    let found = () => {}; const end = new Promise<void>(resolve => { found = resolve; }); const { none } = fake([main]);
+    const { inbox, done } = await service([main], { directory: { turnStart: async () => { await end; return [{ type: "user_message", text: "Is the build done?" }]; }, turnItems: async () => { found(); await wait(20); return [{ type: "assistant_message", text: "Yes" }]; } },
+      sources: none, briefs: { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "done", ask: "Nothing needed" } }) } as unknown as BriefHost });
+    try { await mark(inbox); await Promise.all([inbox.turnStarted(main, "t1"), inbox.turnEnded(main, { kind: "completed" }, "t1")]); assert.deepEqual(needs((await inbox.store.snapshot()).entries.main), ["finished"]); } finally { await done(); }
+  });
+  await t.test("the next turn starts as a helper's: this one's start stays", async () => {
+    const { inbox, start, done } = await turns(["t1"]);
+    try { await start(0); main.background = true; await start(1); assert.equal(inbox.currentTurn("main")?.turnId, "t1"); } finally { main.background = false; await done(); }
+  });
+  await t.test("its start told twice is one turn", async () => {
+    const { inbox, shown, start, end, done } = await turns(["t1"]);
+    try { await Promise.all([start(0), start(0)]); await end(0); assert.deepEqual([inbox.currentTurn("main"), await shown()], [null, ["finished"]]); } finally { await done(); }
+  });
+  for (const ids of [[null, null], ["t1", null], [null, "t1"]] as const) await t.test(`its start with ${ids[0] ?? "no id"} and its end with ${ids[1] ?? "no id"}`, async () => {
+    const { inbox, shown, done } = await turns(["t1"], [ids[1]]);
+    try { await inbox.turnStarted(main, ids[0]); await inbox.turnEnded(main, { kind: "completed" }, ids[1]); assert.deepEqual([inbox.currentTurn("main"), await shown()], [null, ["finished"]]); } finally { await done(); }
+  });
+  await t.test("turns whose end never came leave nothing once a later one ends", async () => {
+    const { inbox, start, end, done } = await turns([], ["t1", "t2", "t3", "t4"]);
+    try { for (const n of [0, 1, 2]) await start(n); assert.equal((inbox as unknown as { turns: Map<string, unknown[]> }).turns.get("main")?.length, 2); await end(3); assert.equal(inbox.currentTurn("main")?.turnId, "t3", "an end whose start was missed takes no other's"); await end(2); assert.equal(inbox.currentTurn("main"), null); } finally { await done(); }
   });
 });
 test("D3: two parents' subagents with one request id: answering one clears its own parent's flag", async t => { for (const by of ["its event", "no event"]) await t.test(`by ${by}`, async () => {
