@@ -380,7 +380,7 @@ export function Files({ ctx, s: of, detail, queryKey }: { ctx: DetailCtx; s: PrS
   const inputRef = useRef<TextInput | null>(null);
   const [width, setWidth] = useState(0);
   const box = useFirstWidth(width, setWidth);
-  const [diff, setDiff] = useViewChoice<"split" | "one">("prs_diff", "split");
+  const [diff, setDiff] = useViewChoice<"one" | null>("prs_diff", null);
   const room = useContext(FilesRoomContext);
   // A comment on the code that is asked for elsewhere on the page is only in All: the kept choice stays.
   const asked = useAsked(s.key), [once, setOnce] = useKept(`prs:${s.key}:files-once`, false);
@@ -428,13 +428,13 @@ export function Files({ ctx, s: of, detail, queryKey }: { ctx: DetailCtx; s: PrS
         <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>Files</Text>
         <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`${total}`}{totals.additions !== undefined && <>{" · "}<Text style={{ color: c.statusSuccess }}>{`+${totals.additions}`}</Text>{" "}<Text style={{ color: c.statusDanger }}>{`−${totals.deletions}`}</Text></>}</Text>
       </View>
-      {all && sides && !compact && <IconButton theme={theme} icon={diff === "one" ? "Columns2" : "Rows2"} label={tr(diff === "one" ? "prs.files.twoSides" : "prs.files.oneColumn")} onPress={() => setDiff(diff === "one" ? "split" : "one")} />}
+      {all && sides && !compact && <IconButton theme={theme} icon={diff ? "Columns2" : "Rows2"} label={tr(diff ? "prs.files.twoSides" : "prs.files.oneColumn")} onPress={() => setDiff(diff ? null : "one")} />}
       {(all || room.full) && room.setFull && <IconButton theme={theme} icon={room.full ? "Minimize2" : "Maximize2"} label={tr(room.full ? "prs.files.showList" : "prs.files.wholeWidth")} onPress={() => room.setFull!(!room.full)} />}
       {!room.all && <ViewSwitch theme={theme} compact={compact} value={view} onChange={v => { setOnce(false); setView(v); }} />}
     </View>
     {all && room.all && <LastTime ctx={ctx} s={s} threads={threads} />}
     {lines.rest}
-    {all ? width > 0 && <FilesAll key={`${s.headSha} ${s.base}`} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} threads={inCode} writing={lines.press} thread={(t, at) => isMine(t) ? lines.draw(t) : <CodeThread ctx={ctx} s={s} thread={t} at={at} onAct={act} waits={mine ? null : lines.replies} />} /> : <>{filter}
+    {all ? width > 0 && <FilesAll key={`${s.headSha} ${s.base}`} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff ?? "split"} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} threads={inCode} writing={lines.press} thread={(t, at) => isMine(t) ? lines.draw(t) : <CodeThread ctx={ctx} s={s} thread={t} at={at} onAct={act} waits={mine ? null : lines.replies} />} /> : <>{filter}
     <View testID={view === "tree" ? "follow-up-pr-files-tree" : "follow-up-pr-files-list"} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
       {rows ? rows.map((r, i) => r.kind === "folder"
         ? <FolderRow key={`d:${r.path}`} ctx={ctx} row={r} open={typed || !closedSet.has(r.path)} first={i === 0} near={near} onToggle={() => toggleFolder(r.path)} />
