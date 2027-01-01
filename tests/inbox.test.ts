@@ -491,6 +491,8 @@ test("D3: an alert raised before its parent answered stays when the parent turns
     assert.deepEqual(rows.map(r => [r.agentId, r.delegatedFrom, r.needs?.reasons[0].reason]), [["child", "parent", "error"]]);
   } finally { await done(); }
 });
+/** A clock that moves with each read, as between two real turns. */
+const ticking = () => { let now = Date.parse(at(1)); return () => now++; };
 // The child's alert is recorded while its parent's lookup hangs; then the parent turns out to share its workspace.
 async function lateParent(raise: (inbox: Inbox, child: { id: string; workspaceId: string; parentAgentId: string }) => Promise<void>, options: { child?: Partial<Agent>; pauses?: GuardPause[]; now?: () => number; briefs?: BriefHost } = {}) {
   const event = { id: "child", workspaceId: "shared", parentAgentId: "parent" };
@@ -506,6 +508,56 @@ async function lateParent(raise: (inbox: Inbox, child: { id: string; workspaceId
   return { ...result, event, child, rows };
 }
 const failure = { kind: "failed", error: { message: "Compile failed" } } as const;
+// The start reads the chat and who wrote the prompt before its last write, so the end of a short turn can come first.
+test("D3: a child that holds an alert of its own keeps what its next turn raises, whether that ends before or after its start is done", async t => {
+  const ask = { at: 0, turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } };
+  const limit = { kind: "failed", error: { message: "You've hit your session limit · resets 3pm" } } as const;
+  for (const old of ["failure", "ask", "nothing"] as const) for (const parent of ["archived, then back", "archived still", "unknown, then back"] as const) for (const from of ["the developer", "another agent"]) for (const ends of ["before", "after"])
+    if (old !== "nothing" || parent === "archived, then back") await t.test(`an old ${old}, its parent ${parent}, a turn from ${from} that ends ${ends} its start is done`, async () => {
+      for (const outcome of [failure, limit, { kind: "completed" }] as const) {
+        const main = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main", provider: "claude" } as Partial<AgentInfo> & { id: string });
+        let known = true, read = () => {}, asks = () => {}, says: unknown = null; const reading = new Promise<void>(resolve => { read = resolve; }), asked = new Promise<void>(resolve => { asks = resolve; });
+        const { inbox, rows, done } = await unlisted([main, child], { now: ticking(), briefs: { sink: async () => {}, pr: async () => null, call: async () => says } as unknown as BriefHost,
+          directory: { agent: async id => { if (id === "main" && !known) throw new Error("No answer"); return id === "main" ? main : child; },
+            turnStart: async () => { asks(); await reading; return from === "the developer" ? [{ type: "user_message", text: "Try it again" }] : []; } } });
+        try {
+          if (parent.startsWith("archived")) main.archivedAt = at(1); else known = false;
+          if (old !== "nothing") { says = old === "ask" ? ask : null; await inbox.turnEnded(child, old === "ask" ? { kind: "completed" } : failure, "t1"); says = null; assert.ok((await inbox.store.snapshot()).entries.child!.needs); }
+          if (parent.endsWith("back")) { main.archivedAt = null; known = true; }
+          const start = inbox.turnStarted(child, "t2"); await Promise.race([start, asked]);
+          if (ends === "after") { read(); await start; }
+          await inbox.turnEnded(child, outcome, "t2");
+          read(); await start;
+          const { entries } = await inbox.store.snapshot(), failed = ["child", "main"].filter(id => entries[id]?.needs?.reasons.some(r => r.reason === "error"));
+          // Its parent takes the failure once the child holds nothing: from the start, or since its start cleared it.
+          const own = parent === "archived still" || old === "ask" || old === "failure" && ends === "before";
+          assert.deepEqual(failed, outcome.kind === "completed" || outcome === limit && own ? [] : [own ? "child" : "main"], `${outcome === limit ? "a usage limit" : outcome.kind}: ${JSON.stringify(await rows())}`);
+          if (outcome === limit && own) assert.equal(entries.child!.quota?.provider, "claude");
+          if (old === "ask" && outcome !== failure) assert.ok(needs(entries.child!).includes("finished"), "its ask stays"); // a failure's card replaces it
+          if (outcome === failure && own) assert.equal(entries.child!.brief?.state, "open");
+        } finally { await done(); }
+      }
+    });
+});
+test("D3: a child that holds an alert of its own keeps the ask of a turn that ends before its start is done, and its agent is told of no older one", async () => {
+  const main = agent({ id: "main", archivedAt: at(1) }), child = agent({ id: "child", parentAgentId: "main" }), notes: string[][] = [];
+  let read = () => {}, asks = () => {}, says: unknown = null; const reading = new Promise<void>(resolve => { read = resolve; }), asked = new Promise<void>(resolve => { asks = resolve; });
+  const { inbox, done } = await unlisted([main, child], { now: ticking(), briefs: { sink: async () => {}, pr: async () => null, call: async () => says, replied: async (_id: string, ids: string[]) => { notes.push(ids); } } as unknown as BriefHost,
+    directory: { turnStart: async () => { asks(); await reading; return [{ type: "user_message", text: "Try it again" }]; } } });
+  try {
+    await inbox.turnEnded(child, failure, "t1"); main.archivedAt = null;
+    const start = inbox.turnStarted(child, "t2"); await asked;
+    says = { at: 0, turnId: "t2", call: { kind: "action", ask: "Confirm the staging deployment" } };
+    await inbox.turnEnded(child, { kind: "completed" }, "t2"); notes.length = 0;
+    read(); await start;
+    const e = (await inbox.store.snapshot()).entries.child!;
+    assert.deepEqual([needs(e), e.brief?.ask, e.brief?.state, notes], [["finished"], "Confirm the staging deployment", "open", []]);
+  } finally { await done(); }
+});
+test("D3: a failure told right after its turn's start stays, for an agent with a row of its own", async () => {
+  const { inbox, rows, done } = await unlisted([agent({ id: "main" })], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
+  try { await Promise.all([inbox.turnStarted(agent({ id: "main" }), "t1"), inbox.turnEnded(agent({ id: "main" }), failure, "t1")]); assert.deepEqual(await rows(), [["main", "error"]]); } finally { await done(); }
+});
 test("D3: a child's open permission stays until it is answered when its parent resolves late", async t => {
   for (const answered of ["by its event", "with no event"]) await t.test(answered, async () => {
     let now = Date.parse(at(1));
@@ -538,7 +590,7 @@ test("D3: a permission recorded on the parent stays until answered when the chil
   } finally { await done(); }
 });
 test("D3: a child's failure leaves when it runs again after its parent resolves late, and its parent reports the next one", async () => {
-  const { inbox, event, rows, done } = await lateParent((inbox, c) => inbox.turnEnded(c, failure, "t1"));
+  const { inbox, event, rows, done } = await lateParent((inbox, c) => inbox.turnEnded(c, failure, "t1"), { now: ticking() });
   try {
     assert.deepEqual(await rows(), [["child", "error"]]);
     await inbox.turnStarted(event, "t2");
@@ -598,7 +650,7 @@ test("D3: a subagent's own PR flag draws no row, and its parent still reports it
   });
 });
 test("D3: a child's own failure and a PR flag together: only the failure draws a row, it leaves on its next turn, and its parent reports the next failure", async () => {
-  const { inbox, event, rows, done } = await lateParent((inbox, c) => inbox.turnEnded(c, failure, "t1"));
+  const { inbox, event, rows, done } = await lateParent((inbox, c) => inbox.turnEnded(c, failure, "t1"), { now: ticking() });
   try {
     await inbox.apply([{ agentId: "child", event: PR_FLAGS.ci }]);
     assert.deepEqual(await rows(), [["child", "error"]]);
@@ -669,7 +721,7 @@ test("D3: a finish under an archived parent keeps its row before and after the p
   try {
     await inbox.apply([{ agentId: "child", event: { type: "reconcile", detail: "Finished" } }]);
     assert.deepEqual(await rows(), [["child", null]]);
-    assert.deepEqual(await inbox.root({ id: "child", workspaceId: "shared", parentAgentId: "parent" }), { rootId: "child", subagent: null, delegated: false });
+    assert.deepEqual(await inbox.root({ id: "child", workspaceId: "shared", parentAgentId: "parent" }), { rootId: "child", subagent: null, delegated: false, own: true });
     assert.deepEqual(reads, ["parent"]);
     assert.deepEqual(await rows(), [["child", null]]);
   } finally { await done(); }

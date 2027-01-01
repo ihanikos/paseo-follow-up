@@ -613,7 +613,7 @@ test("a followed main agent looked up while archived is read again once it runs"
     assert.equal((await i.cost(async () => { for (let n = 0; n < 3; n++) assert.equal((await looked())?.archivedAt, iso(clock)); })).agent, 0, "asked once while it stays archived");
     const failedOn = async () => { await i.inbox.turnEnded(child, failed, "c"); const { entries } = await i.inbox.store.snapshot(); return ["bot", "child"].filter(id => entries[id]?.needs); };
     assert.deepEqual(await failedOn(), ["child"], "an archived parent takes no alert");
-    await i.inbox.turnStarted(child, "c2");
+    i.time.now += 1_000; await i.inbox.turnStarted(child, "c2");
     bot.archivedAt = null; i.directory.turnStarted({ id: "bot", workspaceId: "w-bot" } as never, "t1");
     const now = (await looked())!;
     assert.deepEqual([now.archivedAt, isRowless(now), !!i.directory.cached("bot")], [null, !still, still]);

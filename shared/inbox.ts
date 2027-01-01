@@ -178,7 +178,8 @@ export type InboxEvent =
       quota?: { provider: "claude" | "codex"; resetsAt: string | null };
       /** A full conversation Smart Session compacts by itself: the same quiet wait. */
       compacting?: { turnId: string | null; message: string } }
-  | { type: "message"; from: "tom" | "automation" }
+  /** `since`: when its turn started, for a message told after that turn's end: what came since is the turn's own. */
+  | { type: "message"; from: "tom" | "automation"; since?: string }
   | { type: "permission"; requestId: string; detail: string }
   /** `at`: only the flag raised then, so a prompt asked again under the same id keeps its own. */
   | { type: "permission_resolved"; requestId: string; at?: string }
@@ -415,6 +416,10 @@ export function withoutReasons(needs: Needs | null, drop: readonly Reason[]): Ne
   if (reasons.length === needs.reasons.length) return needs;
   return reasons.length ? { reasons, since: reasons.map(r => r.at).sort()[0] } : null;
 }
+const raisedSince = (needs: Needs | null, since: string): Needs | null => {
+  const reasons = (needs?.reasons ?? []).filter(r => r.at >= since);
+  return reasons.length ? { reasons, since: reasons.map(r => r.at).sort()[0] } : null;
+};
 /** The permission flag an answer clears. */
 export const resolvedBy = (event: { requestId: string; at?: string }) => (r: Pick<ReasonEntry, "dedupeKey" | "at">): boolean =>
   r.dedupeKey === `permission:${event.requestId}` && (!event.at || r.at === event.at);
@@ -514,9 +519,9 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       // failure or pause (RUN_STATE_REASONS): the agent is running again.
       // Invariant 280: an open card that asks keeps its row through the developer's message (cardHoldsRow): a chat
       // message settles nothing, so only its run-state flags go; Done, the card's Reply or record_answer clear it.
-      if (e.quota) e.quota = null; // invariant 494: the agent runs again.
-      if (event.from === "tom") { if (!cardHoldsRow(e.brief)) markDone(e); e.needs = cardHoldsRow(e.brief) ? withoutRunState(e.needs) : null; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
-      else { e.needs = withoutRunState(e.needs); if (!e.needs) e.snooze = null; }
+      if (e.quota && !(event.since && e.quota.at >= event.since)) e.quota = null; // invariant 494: the agent runs again.
+      if (event.from === "tom") { if (!cardHoldsRow(e.brief)) markDone(e); e.needs = cardHoldsRow(e.brief) ? withoutRunState(e.needs) : event.since ? raisedSince(e.needs, event.since) : null; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
+      else { e.needs = withoutRunState(e.needs, event.since); if (!e.needs) e.snooze = null; }
       break;
     case "permission": flag("permission", event.detail, `permission:${event.requestId}`); break; // #4
     case "permission_resolved": // #5, D1: answering is attending.

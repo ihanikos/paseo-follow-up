@@ -147,7 +147,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so what ends the alert reaches it: its next turn
     for a failure or a pause, the answer for a permission, and for an ask the answer or a later turn as below. Then its
     parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
-    flagged once whichever entry it was on. Reconciliation follows one table (above `reconcilePermissions`,
+    flagged once whichever entry it was on. The start of such a child's turn clears only what was there before, so one that
+    fails before its start is done keeps its failure. Reconciliation follows one table (above `reconcilePermissions`,
     `server/inbox.ts`). A row whose agent is archived or not listed is left alone. When the worker saw who asked, the
     row holds until Paseo shows their prompt no longer, wherever they moved since. An archived or deleted
     asker is over; unknown prompts or no answer hold. One the list lacks (a helper) is itself asked about, at most once

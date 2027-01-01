@@ -391,7 +391,8 @@ export function pauseSource(p: GuardPause): { note: string | null; resetsAt: str
   const at = typeof p.anchorResetsAt === "string" && Number.isFinite(Date.parse(p.anchorResetsAt)) ? new Date(p.anchorResetsAt) : null;
   return { note, resetsAt: at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : null };
 }
-export type Root = { rootId: string; subagent: AgentInfo | null; delegated: boolean };
+/** `own`: a child of its workspace that reports for itself: it holds an alert of its own, or its parent is archived. */
+export type Root = { rootId: string; subagent: AgentInfo | null; delegated: boolean; own?: boolean };
 const DAY = 24 * 3_600_000;
 /** A cached directory snapshot younger than this answers a list without asking Paseo again. */
 /**
@@ -636,8 +637,8 @@ export class Inbox {
     let subagent: AgentInfo | null = null;
     for (let depth = 0; depth < 8 && current.parentAgentId; depth++) {
       const { parent, kind } = await this.lookupParent(current);
-      if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated" };
-      if (holdsOwnAlert((await this.store.snapshot()).entries[current.id])) return { rootId: current.id, subagent, delegated: true };
+      if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated", own: !!parent?.archivedAt && parent.workspaceId === current.workspaceId };
+      if (holdsOwnAlert((await this.store.snapshot()).entries[current.id])) return { rootId: current.id, subagent, delegated: true, own: true };
       if (!subagent) subagent = await this.o.directory.agent(agent.id, "parent").catch(() => null) ?? stub(agent);
       current = parent;
     }
@@ -717,6 +718,7 @@ export class Inbox {
   }
 
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
+    const startedAt = this.iso();
     if (!await this.on()) { this.live.add(agent.id); return; }
     const current = await this.turnAgent(agent);
     if (!current) return this.helperStarted(agent.id);
@@ -750,7 +752,10 @@ export class Inbox {
     if (answers) this.turns.set(agent.id, { turnId: turnId ?? null, at, asked: true });
     const brief: BriefEvent = answers ? { type: "message", text: words } : { type: "turn_start" };
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
-    await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
+    // A child that reports for itself clears only what was there before: its turn may have failed already, and its
+    // parent would have kept that. An agent with a row of its own clears it all, as ever.
+    const since = root.own ? startedAt : undefined, newer = (b: Brief | null | undefined) => !!since && !!b && b.at >= since;
+    await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation", since }, brief: prev => newer(prev.brief) ? null : brief }]);
     // heard-words-allow-nothing: it picks nothing, and the agent isn't asked to record it.
     const heard = marked && !spoken;
     // A pick settles its question only from a message that is theirs (only-their-message-counts); the flags here keep `classify`.
@@ -766,7 +771,7 @@ export class Inbox {
       // recordReply takes it by (cardHoldsRow). The fallback card ("It didn't say what it needs from you") asks nothing
       // (invariant 21), so a message after it notes nothing to record (no-record-answer-loop, invariant 432).
       const asks = cardHoldsRow(b);
-      if (b) await this.o.briefs.replied(root.rootId, !asks ? [] : b.questionIds.length ? b.questionIds : ["card"]).catch(() => undefined);
+      if (b && !newer(b)) await this.o.briefs.replied(root.rootId, !asks ? [] : b.questionIds.length ? b.questionIds : ["card"]).catch(() => undefined);
     }
   }
 
