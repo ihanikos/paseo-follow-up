@@ -8,10 +8,11 @@ import { gated } from "../server/report-issue-adapter";
 import { TheirWord, WORDS_FILE, theirMessages, type TurnNow } from "../server/their-word-gate";
 import { coveredBy, type Act } from "../server/their-word";
 import { developerTurns } from "../server/start-workspace";
-import { assistantRecord } from "../shared/model";
-import { answerMessage, isOpen, type Question, storedAnswer } from "../shared/questions";
+import { ASSISTANT_KEY, assistantRecord } from "../shared/model";
+import { answerMessage, isOpen, type Question, questionSchema, storedAnswer } from "../shared/questions";
 import { channelInput } from "../shared/channel";
 import type { Ledger } from "../server/inbox-classifier";
+import { workspace } from "./fixtures";
 import { testStore, tempDir } from "./support/store-temp-dir";
 
 // the-assistant-acts-on-their-word: a call of the Assistant's runs on the developer's own words, each used once, and is a card otherwise. Invented data only.
@@ -130,6 +131,42 @@ test("what they type on a question without options is read like a pick: a no tak
   for (const yes of ["Yes, merge #12", `Yes, merge #12.${more}`]) assert.deepEqual(await ran([], yes), [], yes.slice(0, 60));
   assert.deepEqual(await ran(["merge #12"], "The docs are still open"), ["acme/app#12"], "an answer that says no such thing leaves their word");
 });
+/** The developer's words under Something else on Q4 in this agent's chat, with these questions saved; `at`: whose question, and where. */
+const typedOnQ4 = async (t: TestContext, o: { words?: string; assistant?: boolean; n?: number; saved: { at: "own" | "elsewhere" | "assistant"; askedBy?: string; question: string; text?: string; closed?: true }[] }) => {
+  const f = await world(t), at = new Date(NOW).toISOString(), options = [{ letter: "A", label: "Wait" }]; if (!o.assistant) f.w.assistant = "assistant-2";
+  f.ledger.push({ agentId: ME, messageId: "ans", by: "developer", at } as never);
+  const made = o.saved.map(s => ({ at: s.at, q: questionSchema.parse({ id: "Q4", title: "Go on", question: s.question, ...(s.text ? { text: s.text } : {}), askedBy: s.askedBy ?? (s.at === "assistant" ? f.w.assistant : s.at === "own" ? ME : "helper-agent"), askedAt: at, mode: "work-around", options, ...(s.closed ? { closed: { at, reason: "Not needed any more.", by: null } } : {}) }) }));
+  const of = (where: string) => made.filter(m => m.at === where).map(m => m.q);
+  await f.store.ensureAssistant(f.w.assistant, () => assistantRecord(f.w.assistant, NOW));
+  await f.store.mutateWorkspace(ASSISTANT_KEY, w => { w.questions.push(...of("assistant")); });
+  await f.store.mutate(s => { s.workspaces = [workspace({ id: "elsewhere", questions: of("elsewhere") }), workspace({ questions: of("own") })]; });
+  f.w.chat = [{ user: answerMessage(made[0]?.q ?? questionSchema.parse({ id: "Q4", title: "Go on", question: "Go on?", askedBy: ME, askedAt: at, mode: "work-around", options }), "other", o.words ?? "yes"), id: "ans" }];
+  await f.gate().run(ME, merge(o.n ?? 12), async () => { f.w.ran.push("ran"); return { state: "submitted" }; }, o.assistant ? undefined : { own: ["acme/app#12", "acme/app#13"], refuse: async () => ({ ran: false }) });
+  return f.w.ran.length > 0;
+};
+const ASKS = "Merge acme/app#12?", OTHER_ASK = "Is the export fine as it is?";
+
+test("an answer is matched to the question it was given on, never to another one with the same number", async t => {
+  for (const at of ["assistant", "elsewhere"] as const) {
+    assert.equal(await typedOnQ4(t, { saved: [{ at: "own", question: OTHER_ASK }, { at, question: ASKS }] }), false, `the other one: ${at}`);
+    assert.equal(await typedOnQ4(t, { saved: [{ at: "own", question: ASKS }, { at, question: OTHER_ASK }] }), true, `its own, beside ${at}`);
+    assert.equal(await typedOnQ4(t, { saved: [{ at, question: ASKS }] }), false, `its own is gone: ${at}`);
+  }
+  assert.equal(await typedOnQ4(t, { n: 13, saved: [{ at: "own", question: "Merge acme/app#13?" }, { at: "assistant", question: ASKS }] }), true, "a yes counts for what it was asked");
+  assert.equal(await typedOnQ4(t, { saved: [{ at: "own", question: OTHER_ASK }, { at: "elsewhere", askedBy: ME, question: ASKS }] }), false, "two of its own with this number: neither");
+  assert.equal(await typedOnQ4(t, { saved: [{ at: "own", question: ASKS, closed: true }] }), false, "closed without an answer: that isn't what was answered");
+  assert.equal(await typedOnQ4(t, { assistant: true, saved: [{ at: "assistant", question: ASKS }, { at: "elsewhere", question: OTHER_ASK }] }), true, "the Assistant's own");
+});
+
+test("a draft for somebody else on a card is no part of its question", async t => {
+  const text = "Hi Dana, the numbers are in. Shall I merge acme/app#12?", question = "Tell me if this is fine for Dana.";
+  for (const words of ["yes", "merge it", "go ahead"]) for (const assistant of [false, true]) {
+    const at = assistant ? "assistant" as const : "own" as const;
+    assert.equal(await typedOnQ4(t, { words, assistant, saved: [{ at, question, text }] }), false, words);
+    assert.equal(await typedOnQ4(t, { words, assistant, saved: [{ at, question: ASKS }] }), true, words);
+  }
+});
+
 test("a chat that can't be read, or words that can't be saved as used, are a card, never a run", async t => {
   const f = await world(t);
   f.w.chat = [{ user: "merge #12" }];
