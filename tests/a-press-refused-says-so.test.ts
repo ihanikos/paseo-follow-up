@@ -9,9 +9,9 @@ import { Inbox, type AgentInfo, type Directory } from "../server/inbox";
 const NOW = Date.parse("2026-12-02T10:01:00Z"), at = "2026-12-02T10:00:00.000Z";
 const agent = (id: string, more: Partial<AgentInfo> = {}): AgentInfo => ({ id, workspaceId: "w1", parentAgentId: null, title: "Glaze tests", status: "idle", archivedAt: null, updatedAt: at, lastUserMessageAt: null, requiresAttention: false, attentionReason: null, ...more });
 
-async function inboxWith(look: Directory["agent"]) {
+async function inboxWith(look: Directory["agent"], status?: Directory["status"]) {
   const dir = fileTempDir("refused-");
-  const directory: Directory = { agents: async () => [], workspaces: async () => [], agent: look, tail: async () => [], clearAttention: async () => undefined };
+  const directory: Directory = { agents: async () => [], workspaces: async () => [], agent: look, ...(status ? { status } : {}), tail: async () => [], clearAttention: async () => undefined };
   const inbox = testStore(Inbox, dir, { enabled: async () => ({ enable_inbox: true, enable_inbox_pr_closed: true }), directory, sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, guard: async () => null, now: () => NOW });
   return inbox;
 }
@@ -99,14 +99,24 @@ test("with two toast hosts on the page, one closing leaves the other hearing", a
   sidebar(); assert.equal(hears(), 0);
 });
 
-test("a lookup that never answers doesn't hold the press, and Read on Unsorted looks nobody up", async () => {
+test("a lookup that never answers doesn't hold the press, and Read on Unsorted looks nobody up", { timeout: 60_000 }, async () => {
   let looks = 0;
   const inbox = await inboxWith(() => { looks++; return new Promise(() => undefined); });
-  inbox.parentMs = 5;
-  assert.deepEqual((await inbox.act({ action: "sign_off", agentIds: ["kiln-new"] })).results, [{ agentId: "kiln-new", ok: true, cameBack: false }]);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  // Under the 500 ms every press is answered in (tests/rpc-ack.test.ts); out of time is unknown, never refused.
+  const pressed = inbox.act({ action: "sign_off", agentIds: ["kiln-new"] });
+  try { while (!looks) await settle(); mock.timers.tick(450); } finally { mock.timers.reset(); }
+  assert.deepEqual((await pressed).results, [{ agentId: "kiln-new", ok: true, cameBack: false }]);
   assert.equal(looks, 1);
   await inbox.act({ action: "unsorted_sign_off", agentIds: ["kiln-2", "kiln-3"] });
   assert.equal(looks, 1);
+});
+
+test("an agent Paseo listed already is known without asking", async () => {
+  let looks = 0;
+  const inbox = await inboxWith(() => { looks++; return new Promise(() => undefined); }, id => id === "kiln-listed" ? "running" : null);
+  assert.deepEqual((await inbox.act({ action: "set_finish_flags", agentIds: ["kiln-listed"], value: false })).results, [{ agentId: "kiln-listed", ok: true, cameBack: false }]);
+  assert.equal(looks, 0);
 });
 
 test("a Read on a row this store doesn't hold yet leaves what the agent asked since", { timeout: 60_000 }, async () => {
