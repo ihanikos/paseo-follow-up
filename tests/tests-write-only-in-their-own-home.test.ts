@@ -29,7 +29,13 @@ const UNSAFE: Record<string, string> = {
   "moved away from it": `renameSync(join(homedir(), ".claude"), dir);`,
   "opened for writing": `openSync(join(homedir(), "x"), "w"); createWriteStream(join(homedir(), "x"));`,
   "another test's home": `test("a", () => { process.env.HOME = dir; }); test("b", () => { mkdirSync(join(homedir(), "x")); });`,
-  "its home given back": `const saved = process.env.HOME; process.env.HOME = dir; process.env.HOME = saved; mkdirSync(join(homedir(), "x"));`,
+  "only HOME set, as homedir() reads USERPROFILE on Windows": `process.env.HOME = dir; mkdirSync(join(homedir(), "x"));`,
+  "its home given back in a finally": `const saved = process.env.HOME; Object.assign(process.env, { HOME: dir, USERPROFILE: dir }); try { run(); } finally { process.env.HOME = saved; } mkdirSync(join(homedir(), "x"));`,
+  "its home given back in an if": `const saved = process.env.HOME; Object.assign(process.env, { HOME: dir, USERPROFILE: dir }); if (done) { process.env.HOME = saved; } mkdirSync(join(homedir(), "x"));`,
+  "a home set only sometimes": `if (ci) process.env.CODEX_HOME = dir; process.env.CODEX_HOME ??= dir; mkdirSync(process.env.CODEX_HOME!);`,
+  "set in a hook": `let dir: string; before(() => { dir = homedir(); }); test("a", () => { mkdirSync(dir); });`,
+  "set twice in one line": `let b: string; const a = b = homedir(); mkdirSync(a);`,
+  "its home given back": `const saved = process.env.HOME; Object.assign(process.env, { HOME: dir, USERPROFILE: dir }); process.env.HOME = saved; mkdirSync(join(homedir(), "x"));`,
   ...Object.fromEntries(["HOME", "USERPROFILE", "PASEO_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
     .map(key => [`process.env.${key}`, `writeFileSync(join(process.env.${key}!, "x"), "");`])),
 };
@@ -38,8 +44,11 @@ const SAFE: Record<string, string> = {
   "a temp dir": `const home = await tempDir(t, "home-"); await mkdir(join(home, ".claude")); writeFileSync(join(home, ".claude", "settings.json"), homedir());`,
   "a temp dir made in the home dir": `const dir = fileTempDir(".sock-", homedir()); writeFileSync(join(dir, "x"), "");`,
   "the home's path below a temp dir": "await mkdir(join(dir, homedir())); await mkdir(`${dir}${homedir()}`);",
-  "a home the test set first": `process.env.HOME = dir; process.env.CODEX_HOME = join(dir, ".codex"); await mkdir(join(homedir(), ".claude")); await mkdir(process.env.CODEX_HOME);`,
-  "a home set with Object.assign": `Object.assign(process.env, { HOME: dir, PASEO_HOME: join(dir, ".paseo") }); await mkdir(process.env.PASEO_HOME!); await mkdir(homedir());`,
+  "a home the test set first": `process.env.HOME = process.env.USERPROFILE = dir; process.env.CODEX_HOME = join(dir, ".codex"); await mkdir(join(homedir(), ".claude")); await mkdir(process.env.CODEX_HOME);`,
+  "a home set with Object.assign": `Object.assign(process.env, { HOME: dir, USERPROFILE: dir, PASEO_HOME: join(dir, ".paseo") }); await mkdir(process.env.PASEO_HOME!); await mkdir(homedir());`,
+  "a home given back after the test": `test("a", async t => { const saved = process.env.CODEX_HOME; process.env.CODEX_HOME = dir; t.after(() => { process.env.CODEX_HOME = saved; }); mkdirSync(process.env.CODEX_HOME); });`,
+  "a variable set to the home dir after the write, or from it before": `let dir = fileTempDir("x-"); await mkdir(join(dir, "a")); dir = homedir(); dir = fileTempDir("y-"); await mkdir(dir);`,
+  "a function that returns a temp dir, with one in it that returns the home dir": `function own() { const live = () => { return join(homedir(), "x"); }; readFileSync(live()); return dir; } mkdirSync(own());`,
   "a child's environment": `const env = { ...process.env, HOME: dir }; await mkdir(join(env.HOME, "x"));`,
   "the same name in another scope": `{ const home = homedir(); readFileSync(home); } { const home = tempDirSync(); mkdirSync(home); } const f = (home: string) => mkdirSync(home);`,
   "a database opened there, not a file": `Database.open(join(process.env.PASEO_HOME!, "db"), { readonly: true });`,
@@ -61,7 +70,7 @@ for (const [what, source] of Object.entries(SAFE)) test(`tests-write-only-in-the
 test("tests-write-only-in-their-own-home: variables set from each other, over and over, are read at once", { timeout: 10_000 }, () => {
   const steps = "a = join(b, a); b = join(a, b); ".repeat(40);
   assert.deepEqual(lines(`let a = dir, b = dir; ${steps} mkdirSync(a);`), []);
-  assert.deepEqual(lines(`let a = dir, b = dir; ${steps} b = homedir(); mkdirSync(a);`), [1]);
+  assert.deepEqual(lines(`let a = dir, b = dir; ${steps} b = homedir(); ${steps} mkdirSync(a);`), [1]);
 });
 
 test("tests-write-only-in-their-own-home: no file under tests/ writes to a home or config dir it didn't make", () => {

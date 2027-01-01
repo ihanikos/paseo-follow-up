@@ -1,3 +1,4 @@
+import "./hermetic-env.mjs"; // also when this file runs directly: no account, endpoint or home of the developer's
 import { fileTempDir, rm, tempDir } from "./support/store-temp-dir";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +14,7 @@ import { providerKinds, setProviderKinds } from "../shared/provider-support";
 // a-job-waits-only-for-its-own-account. 2026-12-24: every background job waited while any Claude account was over 85%,
 // so with several accounts one full week held all of them for days, though they never run on that account.
 
-// Which account a job runs on is read from both CLIs' settings: this file's own, also when it runs without the suite's preload.
+// Which account a job runs on is read from both CLIs' settings: this file's own.
 const claude = fileTempDir("ai-room-claude-"), codex = fileTempDir("ai-room-codex-");
 Object.assign(process.env, { CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex });
 

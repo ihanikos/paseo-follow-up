@@ -6,11 +6,11 @@ import { bindings, parse, visit } from "./store-temp-dir-guard";
  * dir the file didn't choose: homedir(), userInfo().homedir or one of the variables below, followed through this file's
  * variables, small functions and path building. Read from the syntax tree, never run.
  *
- * A variable is the file's own after `process.env.X = dir` or `Object.assign(process.env, { X: dir })` above the use, in
- * its block or one around it. Set any other way (a hook, a helper, a loop over names) it still counts as the developer's:
- * write to `dir` itself. homedir() goes by HOME.
+ * process.env.X is the file's own after `process.env.X = dir` or `Object.assign(process.env, { X: dir })` above the use,
+ * in its block or one around it, until its old value comes back. Set any other way (a hook, a helper, a loop over names)
+ * it still counts as the developer's: write to `dir` itself. homedir() needs both HOME and USERPROFILE set.
  *
- * Not seen: a path that comes from another file, through a parameter, an object's field, a callback's argument or
+ * Not seen: a path that comes from another file, through a parameter, an object's field or an array's element, a callback's argument or
  * destructuring in a loop; a write inside a helper, the code under test or a shell command. For those the preload's own
  * home is the protection.
  */
@@ -23,8 +23,11 @@ const WRITES = new Map<string, number[]>([
 /** A path built from its first argument. resolve() also starts over at a later absolute one. */
 const PATHS = new Set(["join", "resolve", "normalize", "dirname", "realpath", "realpathSync"]);
 
-type EnvSet = { key: string; value?: ts.Node; at: ts.Node };
-type Declared = { scope: ts.Node; value?: ts.Node; key?: string };
+/** A variable or a process.env key given a value at `at`. `key`: the value is that process.env key's. */
+type Change = { at: ts.Node; value?: ts.Node; key?: string; sometimes?: boolean };
+type Declared = { scope: ts.Node; changes: Change[] };
+/** What a process.env key names before the file changes it, and again once deleted. */
+const DEVELOPERS: Change = { at: undefined as never };
 
 export function homeWriteProblems(file: string, source: string): string[] {
   const ast = parse(file, source), imports = bindings(ast);
@@ -32,15 +35,15 @@ export function homeWriteProblems(file: string, source: string): string[] {
   const inside = (node: ts.Node, scope: ts.Node) => node.pos >= scope.pos && node.end <= scope.end;
   const nameOf = (callee: ts.Expression) => ts.isIdentifier(callee) ? imports.get(callee.text)?.name ?? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
 
-  const declared = new Map<string, Declared[]>(), sets: { value: ts.Node; at: ts.Identifier }[] = [];
-  const envSets: EnvSet[] = [];
-  const declare = (name: string, d: Declared) => declared.set(name, [...declared.get(name) ?? [], d]);
+  const declared = new Map<string, Declared[]>(), env = new Map<string, Change[]>();
+  const declare = (name: string, scope: ts.Node, change: Change) => declared.set(name, [...declared.get(name) ?? [], { scope, changes: [change] }]);
+  const setEnv = (key: string, change: Change) => env.set(key, [...env.get(key) ?? [], change]);
   const find = (id: ts.Identifier) => declared.get(id.text)?.filter(d => inside(id, d.scope)).sort((a, b) => (a.scope.end - a.scope.pos) - (b.scope.end - b.scope.pos))[0];
   /** process.env itself, or a variable that is it. */
   const isEnv = (node: ts.Node): boolean => {
     if (ts.isPropertyAccessExpression(node)) return node.getText(ast) === "process.env";
     if (!ts.isIdentifier(node)) return false;
-    const value = find(node)?.value, from = imports.get(node.text);
+    const value = find(node)?.changes[0]!.value, from = imports.get(node.text);
     if (!value && from?.name === "env" && /^(node:)?process$/.test(from.module)) return true;
     return !!value && ts.isPropertyAccessExpression(value) && isEnv(value);
   };
@@ -49,71 +52,90 @@ export function homeWriteProblems(file: string, source: string): string[] {
     : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && isEnv(node.expression) ? node.argumentExpression.text : undefined;
 
   visit(ast, node => {
-    if (ts.isFunctionDeclaration(node) && node.name) declare(node.name.text, { scope: block(node), value: node });
+    if (ts.isFunctionDeclaration(node) && node.name) declare(node.name.text, block(node), { at: node, value: node });
     if (!ts.isVariableDeclaration(node) && !ts.isParameter(node)) return;
     const scope = block(node), loop = node.parent.parent;
     const value = ts.isVariableDeclaration(node) && ts.isForOfStatement(loop) ? loop.expression : node.initializer;
-    if (ts.isIdentifier(node.name)) declare(node.name.text, { scope, value });
+    if (ts.isIdentifier(node.name)) declare(node.name.text, scope, { at: node, value });
     else node.name.elements.forEach((e, i) => {
       if (!ts.isBindingElement(e) || !ts.isIdentifier(e.name)) return;
       const array = ts.isArrayBindingPattern(node.name) && value && ts.isArrayLiteralExpression(value) && !ts.isForOfStatement(loop) ? value.elements[i] : undefined;
       const fromEnv = ts.isObjectBindingPattern(node.name) && value && isEnv(value);
-      declare(e.name.text, fromEnv ? { scope, value: e, key: (e.propertyName ?? e.name).getText(ast) } : { scope, value: array });
+      declare(e.name.text, scope, fromEnv ? { at: e, key: (e.propertyName ?? e.name).getText(ast) } : { at: e, value: array });
     });
   });
+  const sets = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken];
   visit(ast, node => {
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      const key = envKey(node.left);
-      if (key) envSets.push({ key, value: node.right, at: node });
-      else if (ts.isIdentifier(node.left)) sets.push({ value: node.right, at: node.left });
+    if (ts.isBinaryExpression(node) && sets.includes(node.operatorToken.kind)) {
+      const key = envKey(node.left), change = { at: node, value: node.right, sometimes: node.operatorToken.kind !== ts.SyntaxKind.EqualsToken };
+      if (key) setEnv(key, change);
+      else if (ts.isIdentifier(node.left)) find(node.left)?.changes.push(change);
     }
-    if (ts.isDeleteExpression(node)) { const key = envKey(node.expression); if (key) envSets.push({ key, at: node }); }
+    if (ts.isDeleteExpression(node)) { const key = envKey(node.expression); if (key) setEnv(key, { at: node, key }); }
     if (ts.isCallExpression(node) && node.expression.getText(ast) === "Object.assign" && node.arguments[0] && isEnv(node.arguments[0])) {
       for (const o of node.arguments) if (ts.isObjectLiteralExpression(o)) for (const p of o.properties) {
-        if (ts.isPropertyAssignment(p)) envSets.push({ key: p.name.getText(ast).replace(/^["']|["']$/g, ""), value: p.initializer, at: node });
-        else if (ts.isShorthandPropertyAssignment(p)) envSets.push({ key: p.name.text, value: p.name, at: node });
+        if (ts.isPropertyAssignment(p)) setEnv(p.name.getText(ast).replace(/^["']|["']$/g, ""), { at: node, value: p.initializer });
+        else if (ts.isShorthandPropertyAssignment(p)) setEnv(p.name.text, { at: node, value: p.name });
       }
     }
   });
 
-  /** The variables, functions and process.env changes known to give such a dir; grown below until nothing new is found. */
-  const found = new Set<Declared | EnvSet>();
-  /** The variable names the developer's dir here: nothing set it before, in this block or one around it, or its old value came back. */
-  const liveEnv = (key: string, at: ts.Node): boolean => {
-    if (!HOME_KEYS.test(key)) return false;
-    const last = envSets.filter(s => s.key === key && s.at.end <= at.pos && inside(at, block(s.at))).at(-1);
-    return !last?.value || found.has(last);
+  /** The changes known to give such a dir; grown below until nothing new is found. */
+  const found = new Set<Change>([DEVELOPERS, ...[...env.values()].flat().filter(c => c.key)]);
+  const around = (node: ts.Node, is: (n: ts.Node) => boolean) => { let n = node.parent; while (!ts.isSourceFile(n) && !is(n)) n = n.parent; return n; };
+  /**
+   * Whether one of the changes that can hold at `use` gives such a dir. A change above it, in its block or one around it,
+   * replaces those before it; one above it in an if, a loop, a finally or the like may have run. A variable's change in
+   * another function (a hook) may have run too; process.env's there is not followed, as it mostly gives the home back.
+   */
+  const holds = (changes: readonly Change[], use: ts.Node, hooks: boolean): boolean => {
+    let can: Change[] = [];
+    for (const c of changes) {
+      if (c === DEVELOPERS) { can.push(c); continue; }
+      const above = c.at.end <= use.pos || ts.isFunctionDeclaration(c.at), fn = around(c.at, ts.isFunctionLike);
+      const always = !c.sometimes && inside(use, around(c.at, n => ts.isBlock(n) || ts.isFunctionLike(n) || ts.isIfStatement(n) || ts.isIterationStatement(n, false)));
+      if (above && always) can = [c];
+      else if (above && inside(use, fn) || hooks && fn !== around(use, ts.isFunctionLike)) can.push(c);
+    }
+    return can.some(c => found.has(c));
   };
+  const liveEnv = (key: string, at: ts.Node) => HOME_KEYS.test(key) && holds([DEVELOPERS, ...env.get(key) ?? []], at, false);
+  /** What a function returns, without what the functions in it return. */
   const returned = (fn: ts.Node): ts.Node[] => {
-    if (ts.isArrowFunction(fn) && !ts.isBlock(fn.body)) return [fn.body];
+    if (!ts.isArrowFunction(fn) && !ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn) || !fn.body) return [];
+    if (!ts.isBlock(fn.body)) return [fn.body];
     const out: ts.Node[] = [];
-    if (ts.isArrowFunction(fn) || ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) visit(fn, n => { if (ts.isReturnStatement(n) && n.expression) out.push(n.expression); });
+    visit(fn.body, n => { if (ts.isReturnStatement(n) && n.expression && around(n, ts.isFunctionLike) === fn) out.push(n.expression); });
     return out;
   };
+  const isLive = (id: ts.Identifier) => { const d = find(id); return !!d && holds(d.changes, id, true); };
   /** Whether this path is, or starts at, a home or config dir the file didn't choose. */
   function live(node: ts.Node | undefined): boolean {
     if (!node) return false;
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node) || ts.isSatisfiesExpression(node)) return live(node.expression);
-    if (ts.isIdentifier(node)) return found.has(find(node)!);
+    if (ts.isIdentifier(node)) return isLive(node);
     const key = envKey(node);
     if (key) return liveEnv(key, node);
     if (ts.isPropertyAccessExpression(node)) return node.name.text === "homedir" && ts.isCallExpression(node.expression) && nameOf(node.expression.expression) === "userInfo";
     if (ts.isConditionalExpression(node)) return live(node.whenTrue) || live(node.whenFalse);
-    if (ts.isBinaryExpression(node)) return live(node.left) || (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken) && live(node.right);
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.kind;
+      if (op === ts.SyntaxKind.EqualsToken) return live(node.right);
+      return live(node.left) || op !== ts.SyntaxKind.PlusToken && live(node.right);
+    }
     if (ts.isTemplateExpression(node)) return !node.head.text && live(node.templateSpans[0]!.expression);
     if (ts.isArrayLiteralExpression(node)) return node.elements.some(live);
     if (!ts.isCallExpression(node)) return false;
     const name = nameOf(node.expression);
-    if (name === "homedir") return liveEnv("HOME", node);
+    // It reads USERPROFILE on Windows and HOME elsewhere.
+    if (name === "homedir") return liveEnv("HOME", node) || liveEnv("USERPROFILE", node);
     if (PATHS.has(name)) return live(node.arguments[0]) || name === "resolve" && node.arguments.some(live);
-    return ts.isIdentifier(node.expression) && found.has(find(node.expression)!);
+    return ts.isIdentifier(node.expression) && isLive(node.expression);
   }
-  const variables = [...declared.values()].flat();
+  const all = [...[...declared.values()].flat().flatMap(d => d.changes), ...[...env.values()].flat()];
   for (let size = -1; size !== found.size;) {
     size = found.size;
-    for (const s of envSets) if (live(s.value)) found.add(s);
-    for (const d of variables) if (d.key ? liveEnv(d.key, d.value!) : live(d.value) || d.value && returned(d.value).some(live)) found.add(d);
-    for (const s of sets) { const d = find(s.at); if (d && live(s.value)) found.add(d); }
+    for (const c of all) if (!found.has(c) && (c.key ? liveEnv(c.key, c.at) : live(c.value) || c.value && returned(c.value).some(live))) found.add(c);
   }
 
   const problems: string[] = [];

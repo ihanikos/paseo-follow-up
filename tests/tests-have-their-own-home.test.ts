@@ -58,7 +58,7 @@ test("with the preload, a test file and its children get a home and config dirs 
   assert.deepEqual(readdirSync(developer), [], "nothing was written in the inherited home");
 });
 
-test("running the account test file directly passes whatever both CLI settings files say, and leaves them untouched", { timeout: 90_000 }, async t => {
+test("running the account test file directly passes whatever the shell and both CLI settings files say, and leaves them untouched", { timeout: 90_000 }, async t => {
   const home = await tempDir(t, "fu-developer-");
   const claude = join(home, ".claude"), codex = join(home, ".codex");
   mkdirSync(claude); mkdirSync(codex);
@@ -68,7 +68,9 @@ test("running the account test file directly passes whatever both CLI settings f
   writeFileSync(settings, before[0]!); writeFileSync(config, before[1]!);
   // A direct invocation has no hermetic-env preload. Never give the child the real home.
   const run = spawnSync(process.execPath, ["--import", "tsx", "--test", "tests/background-ai-with-room.test.ts"], {
-    env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, PASEO_HOME: join(home, ".paseo"), CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex },
+    env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, PASEO_HOME: join(home, ".paseo"), CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex,
+      // The shell may name another account too.
+      ANTHROPIC_API_KEY: "invented", CLAUDE_CODE_USE_BEDROCK: "1", OPENAI_BASE_URL: "http://gateway.example.com" },
     encoding: "utf8", timeout: 60_000,
   });
   assert.deepEqual([readFileSync(settings, "utf8"), readFileSync(config, "utf8")], before);
