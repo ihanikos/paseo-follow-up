@@ -427,7 +427,6 @@ const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspace
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
 
-type Turn = { turnId: string | null; at: number; asked?: boolean };
 /** Applies Paseo and Follow-up events to the store. The worker owns one instance. */
 export class Inbox {
   readonly store: InboxStore;
@@ -549,10 +548,8 @@ export class Inbox {
   sealed(agentId: string, briefId: string): boolean { return this.sealedBriefs.get(agentId) === briefId; }
 
   /** The current turn per agent, from turn starts, so a needs_you call is matched to the turn it was made in. */
-  /** Each running root turn: its id, when it started, and `asked`: the developer's own message started it (invariant 281).
-   * Newest last, at most two: the next turn's start can be told before this one's end, which then finds its own by id. */
-  private turns = new Map<string, Turn[]>();
-  private setTurns(agentId: string, turns: Turn[]): void { if (turns.length) this.turns.set(agentId, turns); else this.turns.delete(agentId); }
+  /** Each running root turn: its id, when it started, and `asked`: the developer's own message started it (invariant 281). */
+  private turns = new Map<string, { turnId: string | null; at: number; asked?: boolean }>();
   /**
    * a-new-card-is-in-the-chat: what Follow-up told each agent of the developer's answers since its last turn that ended by
    * itself. A turn's items start at its last message, so one that arrived before that isn't among them.
@@ -567,7 +564,7 @@ export class Inbox {
     const ms = at ? Date.parse(at) : NaN;
     return Number.isFinite(ms) ? ms + 1 : null;
   }
-  currentTurn(agentId: string): { turnId: string | null; at: number } | null { return this.turns.get(agentId)?.at(-1) ?? null; }
+  currentTurn(agentId: string): { turnId: string | null; at: number } | null { return this.turns.get(agentId) ?? null; }
 
   /**
    * The sources every brief has: the agent's needs_you for this turn and its PR state. A turn that made no needs_you
@@ -720,21 +717,20 @@ export class Inbox {
   }
 
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
-    // Before any await (invariant 1363): the end of a short turn comes while this start still reads, and takes it.
-    const turns = this.turns.get(agent.id) ?? [], told = turnId ? turns.find(t => t.turnId === turnId) : undefined; // told twice: one turn
-    const turn: Turn = told ?? { turnId: turnId ?? null, at: this.now() };
-    if (!told) this.turns.set(agent.id, [...turns.slice(-1), turn]);
-    const notItsOwn = () => this.setTurns(agent.id, (this.turns.get(agent.id) ?? []).filter(t => t !== turn));
-    if (!await this.on()) { notItsOwn(); this.live.add(agent.id); return; }
+    if (!await this.on()) { this.live.add(agent.id); return; }
     const current = await this.turnAgent(agent);
-    if (!current) { notItsOwn(); return this.helperStarted(agent.id); }
+    if (!current) return this.helperStarted(agent.id);
     this.live.add(agent.id);
-    // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
-    // A failure or pause from before the archive is over: left on, it would make a subagent its own root for this start.
-    await this.apply(await this.reopening(agent.id, true, true));
-    const root = await this.root(current);
-    if (root.subagent) { notItsOwn(); return this.clearLeftover(agent.id); }
-    const { at } = turn;
+    let root = await this.root(current);
+    if (root.subagent) {
+      // Its archived row reopens first (below): a failure or pause from before the archive is over, and an ask the row
+      // still holds makes it its own root again.
+      const back = await this.reopening(agent.id, true, true);
+      if (back.length) { await this.apply(back); root = await this.root(current); }
+      if (root.subagent) return this.clearLeftover(agent.id);
+    }
+    const at = this.now();
+    this.turns.set(agent.id, { turnId: turnId ?? null, at });
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
     this.hears(agent.id, items);
     const prompt = turnPrompt(items);
@@ -751,9 +747,10 @@ export class Inbox {
     const spoken = marked ? await theirOwn({ type: "user_message", text: prompt.message!.text, ...(messageId ? { messageId } : {}), ...(clientMessageId ? { clientMessageId } : {}) }, at, agent.id, this.o.sources) : null;
     const words = spoken ?? (prompt.message ? wordsIn(prompt.message.text) : null);
     const answers = sender === "tom" && !isCompactCommand(prompt.message?.text) && !(words === "" && prompt.message?.text.trim());
-    if (answers) turn.asked = true;
+    if (answers) this.turns.set(agent.id, { turnId: turnId ?? null, at, asked: true });
     const brief: BriefEvent = answers ? { type: "message", text: words } : { type: "turn_start" };
-    await this.apply([{ agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
+    // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
+    await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
     // heard-words-allow-nothing: it picks nothing, and the agent isn't asked to record it.
     const heard = marked && !spoken;
     // A pick settles its question only from a message that is theirs (only-their-message-counts); the flags here keep `classify`.
@@ -795,16 +792,10 @@ export class Inbox {
   async turnEnded(agent: InboxAgent, outcome: { kind: "completed" } | { kind: "failed"; error: { message: string } } | { kind: "canceled"; reason: string }, turnId: string | null): Promise<void> {
     // The turn's end, before any await: a next turn can start while this one's brief is built (sources).
     const endedAt = this.now();
-    // Its start goes whoever it was for: left behind, a later turn whose start was missed would read it as its own. With
-    // no id to go by it is the newest. What came before it is over; what came after it is the next turn, still live.
-    const turns = this.turns.get(agent.id) ?? [], own = turnId ? turns.findIndex(t => t.turnId === turnId) : -1;
-    const took = own < 0 && !(turnId && turns.at(-1)?.turnId) ? turns.length - 1 : own;
-    const started = turns[took], next = turns.slice(took + 1);
-    this.setTurns(agent.id, next);
-    if (!next.length) this.live.delete(agent.id);
+    this.live.delete(agent.id);
     if (!await this.on()) return;
     const current = await this.turnAgent(agent);
-    if (!current) return;
+    if (!current) { this.turns.delete(agent.id); return; } // it was followed when it started
     // A turn whose start this worker missed (a reload) still reopens the row, once Paseo shows the agent unarchived:
     // a turn the archive itself ended leaves it archived.
     await this.apply(await this.reopening(agent.id, false, true));
@@ -812,11 +803,13 @@ export class Inbox {
     // a-stopped-prompt-is-not-a-failed-turn: the error is about an earlier message, and this agent's turn goes on. No
     // flag, no card and no "Earlier ask" line; a message that never ran has its own row (server/stopped-prompts.ts).
     if (endsOnStoppedPrompt(outcome)) {
+      this.turns.delete(agent.id);
       if (root.subagent) return;
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "canceled", guard: null, detail: "" } }]);
       return;
     }
     if (root.subagent) {
+      this.turns.delete(agent.id); // its start may have been its own row's
       await this.clearLeftover(agent.id); // its start may have been missed
       // Subagent finishes are covered by the parent's own turn end; failures surface on the parent's brief.
       if (outcome.kind === "failed") {
@@ -827,8 +820,12 @@ export class Inbox {
       return;
     }
     // After a plugin reload mid-turn the turn start is lost; anything stated since the previous brief belongs to this turn.
-    const turnAt = started?.at ?? null;
+    const turnAt = this.turns.get(agent.id)?.at ?? null;
+    // A turn the developer started (their own message): its declared Done is an update, not silence (invariant 281).
+    // Unknown after a reload, so it stays quiet: an agent's own follow-up turns never raise one.
+    const asked = !!this.turns.get(agent.id)?.asked;
     const since = turnAt ?? await this.previousBriefAt(root.rootId);
+    this.turns.delete(agent.id);
     let stated = await this.sources(agent.id, since, turnId, endedAt);
     const read = () => (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
     if (outcome.kind === "failed" && this.o.briefs?.settlePicks) await this.picksFirst(agent.id, await read());
@@ -857,10 +854,6 @@ export class Inbox {
       const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, !stated.agent && !moved);
       const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
       const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && (prev.brief?.source === "none" || briefAsks(prev.brief, prev) && prev.brief.source === "agent") ? { type: "moved_on" } : null);
-      // A turn the developer started (their own message): its declared Done is an update, not silence (invariant 281).
-      // Unknown after a reload, so it stays quiet: an agent's own follow-up turns never raise one. Read last: the start of
-      // a short turn may still be finding out whose message it was.
-      const asked = !!started?.asked;
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, commandPending, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
     } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
       // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
@@ -910,7 +903,7 @@ export class Inbox {
           if (this.resolved.has(key) || !await this.on()) return;
           const root = await this.root(agent);
           const question = one(request.title || request.description || request.name || "Permission requested");
-          const turn = this.currentTurn(root.rootId) ?? this.currentTurn(agent.id);
+          const turn = this.turns.get(root.rootId) ?? this.turns.get(agent.id);
           const stated = await this.sources(root.rootId, turn?.at ?? null, turn?.turnId ?? null);
           const brief = await this.creator(root.rootId, turn?.turnId ?? null, `:permission:${request.id}`, "permission", { ...stated, permission: { title: question, subagent: root.subagent ? { id: agent.id, title: root.subagent.title } : null } });
           const opens = await this.forAlert(root);
@@ -1829,7 +1822,7 @@ export class Inbox {
       quotas.set(agent.id, { provider: q.provider, resetsAt, hint: await this.quotaHintFor(agent.id) });
     }
     const row = (agent: AgentInfo, delegatedFrom: string | null, e: Entry | undefined): InboxRow => {
-      const turn = this.currentTurn(agent.id);
+      const turn = this.turns.get(agent.id);
       // A worker started mid-turn (a reload, an update) never saw this turn start: the prompt that started it (Paseo's
       // lastUserMessageAt, Follow-up's own messages included) stands in. A flag newer than that prompt stays (a turn
       // that failed after it, or one Paseo started on its own), so it only drops what a newer turn outlived
