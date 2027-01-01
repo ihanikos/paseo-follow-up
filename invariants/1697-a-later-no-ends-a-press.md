@@ -1,4 +1,4 @@
-9997. **A later no ends a press that wasn't used yet.** (`a-later-no-ends-a-press`) An **Allow once** counts until its command
+1697. **A later no ends a press that wasn't used yet.** (`a-later-no-ends-a-press`) An **Allow once** counts until its command
    starts, unless the developer says no to the same step on the same pull request after it: on any card for that step,
    whichever agent asked, in any workspace, also on one for several pull requests; or in their own words to that agent or
    one above it. Then the step is asked about again. A no that names one pull request leaves a press for another alone.
