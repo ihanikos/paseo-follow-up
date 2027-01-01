@@ -541,11 +541,11 @@ test("D3: a child that holds an alert of its own keeps what its next turn raises
 });
 test("D3: a child that holds an alert of its own keeps the ask of a turn that ends before its start is done, and its agent is told of no older one", async () => {
   const main = agent({ id: "main", archivedAt: at(1) }), child = agent({ id: "child", parentAgentId: "main" }), notes: string[][] = [];
-  let read = () => {}, asks = () => {}, says: unknown = null; const reading = new Promise<void>(resolve => { read = resolve; }), asked = new Promise<void>(resolve => { asks = resolve; });
-  const { inbox, done } = await unlisted([main, child], { now: ticking(), briefs: { sink: async () => {}, pr: async () => null, call: async () => says, replied: async (_id: string, ids: string[]) => { notes.push(ids); } } as unknown as BriefHost,
+  let now = Date.parse(at(1)), read = () => {}, asks = () => {}, says: unknown = null; const reading = new Promise<void>(resolve => { read = resolve; }), asked = new Promise<void>(resolve => { asks = resolve; });
+  const { inbox, done } = await unlisted([main, child], { now: () => now, briefs: { sink: async () => {}, pr: async () => null, call: async () => says, replied: async (_id: string, ids: string[]) => { notes.push(ids); } } as unknown as BriefHost,
     directory: { turnStart: async () => { asks(); await reading; return [{ type: "user_message", text: "Try it again" }]; } } });
   try {
-    await inbox.turnEnded(child, failure, "t1"); main.archivedAt = null;
+    await inbox.turnEnded(child, failure, "t1"); main.archivedAt = null; now++; // the whole next turn in one millisecond
     const start = inbox.turnStarted(child, "t2"); await asked;
     says = { at: 0, turnId: "t2", call: { kind: "action", ask: "Confirm the staging deployment" } };
     await inbox.turnEnded(child, { kind: "completed" }, "t2"); notes.length = 0;
@@ -553,6 +553,18 @@ test("D3: a child that holds an alert of its own keeps the ask of a turn that en
     const e = (await inbox.store.snapshot()).entries.child!;
     assert.deepEqual([needs(e), e.brief?.ask, e.brief?.state, notes], [["finished"], "Confirm the staging deployment", "open", []]);
   } finally { await done(); }
+});
+test("D3: what a turn raised in the millisecond it started is its own", () => {
+  const failed = reduce(newEntry("a1"), { type: "turn_end", outcome: "failed", detail: "Compile failed" }, at(2)), limited = reduce(newEntry("a1"), { type: "turn_end", outcome: "canceled", guard: "waiting", detail: "", quota: { provider: "claude", resetsAt: null } }, at(2));
+  for (const from of ["tom", "automation"] as const) for (const [since, left] of [[at(2), true], [at(3), false]] as const) {
+    assert.deepEqual(needs(reduce(failed, { type: "message", from, since }, at(4))), left ? ["error"] : []);
+    assert.equal(!!reduce(limited, { type: "message", from, since }, at(4)).quota, left);
+  }
+});
+test("D3: a child under an archived parent reports for itself as its own only in its parent's workspace", async () => {
+  const children = ["w1", "w2"].map(workspaceId => agent({ id: `child-${workspaceId}`, workspaceId, parentAgentId: "main" }));
+  const { inbox, done } = await unlisted([agent({ id: "main", archivedAt: at(1) }), ...children]);
+  try { assert.deepEqual(await Promise.all(children.map(async c => !!(await inbox.root(c)).own)), [true, false]); } finally { await done(); }
 });
 test("D3: a failure told right after its turn's start stays, for an agent with a row of its own", async () => {
   const { inbox, rows, done } = await unlisted([agent({ id: "main" })], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
