@@ -17,7 +17,7 @@ On several computers? Update every one: an older Follow-up can still take anothe
 
 On 2.8.1 or older? Open Settings → Plugins in Paseo and press Update at Follow-up, once. After that, new versions come by themselves if its updates are set to install automatically.
 
-<details><summary>All 207 changes since 2.11.2</summary>
+<details><summary>All 208 changes since 2.11.2</summary>
 
 ### Home and Needs you
 
@@ -261,6 +261,7 @@ On 2.8.1 or older? Open Settings → Plugins in Paseo and press Update at Follow
 - Follow-up now reads Hebrew, Korean, Russian and every other script as well as English: a second request in an agent's message is no longer lost, similar issues are found, and the Assistant finds a workspace by its name.
 - Two tasks or two questions with nothing but emoji in them are no longer taken for the same one.
 - A reply that was slow to send no longer stays in its box when you open the PR again.
+- Fixed: an agent that took a wrongly added stack or pull request out of its workspace could stop Follow-up until Paseo was restarted.
 
 </details>
 

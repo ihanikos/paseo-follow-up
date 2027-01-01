@@ -149,7 +149,7 @@ import type { PluginRow } from "./shared/send-to-paseo";
 import { PaseoGateway, checkoutRepo, paseoHome, clientEntry, daemonOptions, closeConnections, sessionGuardHolds, sessionGuardOwnsInterruption, compactionJustDelivered } from "./server/daemon";
 import { mcpSource } from "./server/mcp-source";
 import * as agentText from "./shared/agent-text.mjs";
-import { excludeStack } from "./server/exclusions";
+import { excludeStackAnswer } from "./server/exclusions";
 import { applyDiscovery, mainWorkDue, markMainWork } from "./server/discovery";
 import { lifecycleWrite, recoveryBatch } from "./shared/follow-up";
 import { Deployments } from "./server/deployments";
@@ -2067,13 +2067,8 @@ export default function contribute(host: PluginServerContext) {
     await requireReady();
     const workspaceId = await callerWorkspaceId(agentId, paseo);
     // a-reply-never-re-reads-its-own-write: the record comes back from the write itself, never found again afterwards.
-    let excluded!: ReturnType<typeof excludeStack>;
-    const result = await store.mutate(state => {
-      const w = agentWorkspace(state, agentId, "write", workspaceId);
-      excluded = excludeStack(w, stack, reason, obligationIds, new Date().toISOString(), prs);
-      return w;
-    });
-    void engine.nudge(result.id); return { ...result, excluded };
+    const result = await excludeStackAnswer(store, state => agentWorkspace(state, agentId, "write", workspaceId), stack, reason, obligationIds, new Date().toISOString(), prs);
+    void engine.nudge(result.id); return result;
   });
   handle(rpc.obligationRpc, async ({ agentId, workingAgentId, ...input }, { paseo }) => {
     await requireReady();
