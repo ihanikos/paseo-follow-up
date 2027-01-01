@@ -1003,7 +1003,8 @@ export class Inbox {
       // Someone else may have asked under this id before a restart, so an agent that shows it counts beside the known askers.
       const shows = ({ pendingPermissionIds: ids }: AgentInfo) => ids ? requestId === "import" ? ids.length > 0 : ids.includes(requestId) : !askers.length;
       if (!held) await eachAtOnce(agents.filter(a => !a.archivedAt && a.workspaceId === byId.get(rootId)!.workspaceId && shows(a)), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
-      if (held) { forget(askers); continue; }
+      forget(askers);
+      if (held) continue;
       answered.push({ agentId: rootId, requestId, at });
     }
     if (answered.length) await this.clearPermissions(answered);

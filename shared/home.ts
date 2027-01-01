@@ -131,7 +131,7 @@ export type Workstream = {
   agentId: string | null;
   workspaceId: string | null;
   title: string;
-  /** "› Agent" when the workspace has more than one root agent. */
+  /** "› Agent" when more than one agent of the workspace reports for itself. */
   agent: string | null;
   project: string | null;
   group: HomeGroupId;

@@ -774,7 +774,7 @@ export const inboxRowSchema = lazySchema(() => z.object({
   workspaceId: z.string().nullable(),
   title: z.string(),
   workspaceTitle: z.string().nullable(),
-  /** The workspace has more than one root agent, so the row reads "Workspace > Agent". */
+  /** More than one agent of the workspace reports for itself (a child with an alert of its own too), so a row reads "Workspace > Agent". */
   multiRoot: z.boolean(),
   status: z.string(),
   delegatedFrom: z.string().nullable(),
@@ -913,7 +913,7 @@ export function nextAfter(rows: InboxRow[], currentAgentId: string | null, now: 
 }
 
 /**
- * Title for a row: "Workspace > Agent" only when the workspace has more than one root agent, and only when the agent's
+ * Title for a row: "Workspace > Agent" only when more than one agent of the workspace reports for itself, and only when the agent's
  * name says something the workspace's doesn't ("Retry failed card payments > Retry failed card payments" said it twice).
  */
 export function rowTitle(row: Pick<InboxRow, "title" | "workspaceTitle" | "multiRoot">): { primary: string; agent: string | null } {

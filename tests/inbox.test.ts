@@ -1845,6 +1845,31 @@ test("D3: a parent archived while the next pause is looked up keeps its archived
     assert.deepEqual([archives, !!entries["main-a"].goneAt, !!entries["main-b"].goneAt, needs(entries["main-b"]).includes("paused")], [false, true, false, true]);
   } finally { await done(); }
 });
+test("D3: a prompt asked under an answered one's id while that is cleared goes with its own answer", async () => {
+  let now = Date.parse(at(1)), during: (() => Promise<void>) | null = null;
+  const main = agent({ id: "main", pendingPermissionIds: [] }), a = agent({ id: "a", parentAgentId: "main", pendingPermissionIds: [] }), b = agent({ id: "b", parentAgentId: "main", pendingPermissionIds: [] });
+  const other = agent({ id: "other", parentAgentId: "gone", pendingPermissionIds: ["p"] }), all = [main, a, b, other]; // asks whether `other` reports to main, which takes a lookup
+  const { inbox, done } = await unlisted(all, { now: () => now, directory: { agent: async id => { if (id === "gone") { const run = during; during = null; await run?.(); } return all.find(x => x.id === id) ?? null; } } });
+  const shown = async () => needs((await inbox.store.snapshot()).entries.main!);
+  try {
+    await inbox.permissionRequested(a, { id: "p", title: "Push?" }); now += 31_000;
+    during = async () => { now++; await inbox.permissionRequested(b, { id: "p", title: "Deploy?" }); };
+    await inbox.reconcilePermissions();
+    assert.deepEqual([during, await shown()], [null, ["permission"]]);
+    await inbox.permissionResolved(b, "p");
+    assert.deepEqual(await shown(), []);
+  } finally { await done(); }
+});
+test("D3: a child's own row and its parent's each name their agent", async () => {
+  const { inbox, done } = await unlisted([agent({ id: "main" }), agent({ id: "child", parentAgentId: "main" })]);
+  const named = async () => { await inbox.refreshDirectory(); return (await inbox.list()).rows.map(r => [r.agentId, r.multiRoot]); };
+  try {
+    await inbox.apply([{ agentId: "main", event: { type: "reconcile", detail: "Finished" } }]);
+    assert.deepEqual(await named(), [["main", false]]);
+    await inbox.apply([{ agentId: "child", event: { type: "crash", detail: "Failed" } }]);
+    assert.deepEqual((await named()).sort(), [["child", true], ["main", true]]);
+  } finally { await done(); }
+});
 test("R2: an answer forgets only its own prompt, not one whose request id ends the same way", async () => {
   const main = agent({ id: "main" });
   const { inbox, done } = await service([main]);
