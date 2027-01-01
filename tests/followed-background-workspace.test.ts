@@ -585,6 +585,15 @@ test("a followed main agent's old failure, its card or a quota stop ends with it
   });
 });
 
+test("a followed main agent's turn is over once it ends, also when nobody follows it by then", async () => {
+  const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
+  const i = await inboxOf([agent("bot", "w-bot", { background: true } as Partial<Agent>)]);
+  await i.inbox.turnStarted(main, "t1"); assert.equal(i.inbox.currentTurn("bot")?.turnId, "t1");
+  i.follow(false); await i.rows();
+  await i.inbox.turnEnded(main, { kind: "completed" }, "t1");
+  assert.equal(i.inbox.currentTurn("bot"), null);
+});
+
 test("a full conversation's card shows in a followed main agent's chat, also when it is a helper elsewhere, and in no helper's nobody follows", async () => {
   for (const patch of [{}, { background: true }, { labels: { "acme.helper": "1" } }]) {
     const helper = "background" in patch || "labels" in patch, i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>)], undefined, { full: {} });
@@ -602,8 +611,12 @@ test("a followed main agent looked up while archived is read again once it runs"
     i.follow(still); await i.directory.read({ fresh: true });
     assert.equal(i.directory.cached("bot"), undefined, "the list leaves an archived agent out");
     assert.equal((await i.cost(async () => { for (let n = 0; n < 3; n++) assert.equal((await looked())?.archivedAt, iso(clock)); })).agent, 0, "asked once while it stays archived");
+    const failedOn = async () => { await i.inbox.turnEnded(child, failed, "c"); const { entries } = await i.inbox.store.snapshot(); return ["bot", "child"].filter(id => entries[id]?.needs); };
+    assert.deepEqual(await failedOn(), ["child"], "an archived parent takes no alert");
+    await i.inbox.turnStarted(child, "c2");
     bot.archivedAt = null; i.directory.turnStarted({ id: "bot", workspaceId: "w-bot" } as never, "t1");
     const now = (await looked())!;
     assert.deepEqual([now.archivedAt, isRowless(now), !!i.directory.cached("bot")], [null, !still, still]);
+    assert.deepEqual(await failedOn(), [still ? "bot" : "child"]);
   });
 });

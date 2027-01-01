@@ -877,6 +877,52 @@ test("D3: of two subagents' prompts with one request id, answering either leaves
     } finally { await done(); }
   });
 });
+test("D3: of two prompts with one request id, one over with no event no longer counts once the other's answer arrives", async t => {
+  for (const gone of ["a listed subagent", "a helper", "the earlier one while the other is asked"]) await t.test(gone, async () => {
+    const clock = { now: Date.parse(at(1)) };
+    const first = agent({ id: "first", parentAgentId: "main", ...(gone === "a helper" ? { background: true } : {}), pendingPermissionIds: ["p"] }), second = agent({ id: "second", parentAgentId: "main", pendingPermissionIds: ["p"] });
+    const { inbox, rows, done } = await unlisted([agent({ id: "main", pendingPermissionIds: [] }), first, second], { now: () => clock.now });
+    try {
+      await inbox.permissionRequested(first, { id: "p", title: "Push?" });
+      if (gone === "the earlier one while the other is asked") {
+        const snapshot = inbox.store.snapshot.bind(inbox.store); let cleared = false;
+        inbox.store.snapshot = async () => { const state = await snapshot(); if (!cleared && !state.entries.main?.needs) { cleared = true; await inbox.permissionRequested(second, { id: "p", title: "Push?" }); return snapshot(); } return state; };
+        first.pendingPermissionIds = []; await inbox.permissionResolved(first, "p");
+        inbox.store.snapshot = snapshot;
+      } else {
+        await inbox.permissionRequested(second, { id: "p", title: "Push?" });
+        first.pendingPermissionIds = []; clock.now += 31_000;
+        await inbox.reconcilePermissions();
+      }
+      assert.deepEqual([await rows(), inbox.pendingPermissions()], [[["main", "permission"]], ["main"]], "the other is still open");
+      second.pendingPermissionIds = []; await inbox.permissionResolved(second, "p");
+      assert.deepEqual([(await rows()).flatMap(r => r.slice(1)), inbox.pendingPermissions()], [[], []]);
+    } finally { await done(); }
+  });
+});
+test("D3: a child's quota stop from while its parent was archived ends with its next turn under that parent", async () => {
+  const main = agent({ id: "main", archivedAt: at(1) }), sub = agent({ id: "sub", parentAgentId: "main" });
+  const { inbox, done } = await unlisted([main, sub]);
+  const quota = async () => !!(await inbox.store.snapshot()).entries.sub?.quota;
+  try {
+    await inbox.turnEnded({ ...sub, provider: "claude" } as typeof sub, { kind: "failed", error: { message: "You've hit your usage limit" } }, "t1");
+    assert.equal(await quota(), true);
+    main.archivedAt = null;
+    await inbox.turnStarted(sub, "t2");
+    assert.equal(await quota(), false);
+  } finally { await done(); }
+});
+test("D3: a subagent's turn that started on its own row is over once it ends on a stopped prompt", async () => {
+  const sub = agent({ id: "sub", parentAgentId: "main" });
+  const { inbox, done } = await unlisted([agent({ id: "main" }), sub]);
+  try {
+    await inbox.apply([{ agentId: "sub", event: { type: "crash", detail: "Failed" } }]);
+    await inbox.turnStarted(sub, "t1");
+    assert.equal(inbox.currentTurn("sub")?.turnId, "t1");
+    await inbox.turnEnded(sub, { kind: "failed", error: { message: "prompt_check: the turn was stopped before its prompt was checked" } }, "t1");
+    assert.equal(inbox.currentTurn("sub"), null);
+  } finally { await done(); }
+});
 test("D3: two parents' subagents with one request id: answering one clears its own parent's flag", async t => { for (const by of ["its event", "no event"]) await t.test(`by ${by}`, async () => {
   let now = Date.parse(at(1));
   const [one, two] = ["one", "two"].map(id => agent({ id, parentAgentId: `main-${id}`, pendingPermissionIds: ["p"] })) as [AgentInfo, AgentInfo];

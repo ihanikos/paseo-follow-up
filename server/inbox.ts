@@ -420,8 +420,9 @@ async function eachAtOnce<T>(items: readonly T[], work: (item: T) => Promise<voi
   const queue = items.values();
   await Promise.all(Array.from({ length: PARENTS_AT_ONCE }, async () => { for (const item of queue) await work(item); }));
 }
-/** Its open card only reports a failed or paused turn: over once the agent runs again, also when its flag went before. */
-const openRunCard = (e: Entry | undefined) => e?.brief?.state === "open" && ["error", "paused"].includes(e.brief.kind);
+/** What a stopped turn left beside a flag: a quota stop, or an open card that only reports a failed or paused turn. Over
+ * once the agent runs again, also when its flag went before. */
+const stoppedTurnLeft = (e: Entry | undefined) => !!e?.quota || e?.brief?.state === "open" && ["error", "paused"].includes(e.brief.kind);
 const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
@@ -648,12 +649,12 @@ export class Inbox {
   private async forAlert(root: Root) { return root.subagent ? this.reopening(root.rootId, false, false, "parent") : []; }
 
   /** A subagent's parent reports from here on: a finish left on its own entry (its parent resolved late, or its ask was
-   * answered since) goes, and an outlived failure's card closes, as on any turn start, even when its flag went before.
+   * answered since) goes, and an outlived failure's card or quota stop ends, as on any turn start, even when its flag went before.
    * Decided again at the write: an archived entry keeps all it holds for its return, and an ask made since stays. */
   private async clearLeftover(agentId: string): Promise<void> {
     const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
     const due = (e: Entry | undefined): e is Entry => !!e && !e.goneAt && !holdsOwnAlert(e)
-      && (finished(e) || openRunCard(e));
+      && (finished(e) || stoppedTurnLeft(e));
     if (!due((await this.store.snapshot()).entries[agentId])) return;
     const at = this.iso();
     const appends: Append[] = [];
@@ -712,7 +713,7 @@ export class Inbox {
    * a quota stop from then: this turn ends it, as any agent's does, so it isn't back once the workspace is followed again. */
   private async helperStarted(agentId: string): Promise<void> {
     const e = (await this.store.snapshot()).entries[agentId];
-    if (e?.needs || e?.quota || openRunCard(e)) await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
+    if (e?.needs || stoppedTurnLeft(e)) await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
   }
 
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
@@ -788,6 +789,9 @@ export class Inbox {
     // The turn's end, before any await: a next turn can start while this one's brief is built (sources).
     const endedAt = this.now();
     this.live.delete(agent.id);
+    // Its start goes whoever it was for: left behind, a later turn whose start was missed would read it as its own.
+    const started = this.turns.get(agent.id);
+    this.turns.delete(agent.id);
     if (!await this.on()) return;
     const current = await this.turnAgent(agent);
     if (!current) return;
@@ -799,12 +803,10 @@ export class Inbox {
     // flag, no card and no "Earlier ask" line; a message that never ran has its own row (server/stopped-prompts.ts).
     if (endsOnStoppedPrompt(outcome)) {
       if (root.subagent) return;
-      this.turns.delete(agent.id);
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "canceled", guard: null, detail: "" } }]);
       return;
     }
     if (root.subagent) {
-      this.turns.delete(agent.id); // its start may have been its own row's
       await this.clearLeftover(agent.id); // its start may have been missed
       // Subagent finishes are covered by the parent's own turn end; failures surface on the parent's brief.
       if (outcome.kind === "failed") {
@@ -815,12 +817,11 @@ export class Inbox {
       return;
     }
     // After a plugin reload mid-turn the turn start is lost; anything stated since the previous brief belongs to this turn.
-    const turnAt = this.turns.get(agent.id)?.at ?? null;
+    const turnAt = started?.at ?? null;
     // A turn the developer started (their own message): its declared Done is an update, not silence (invariant 281).
     // Unknown after a reload, so it stays quiet: an agent's own follow-up turns never raise one.
-    const asked = !!this.turns.get(agent.id)?.asked;
+    const asked = !!started?.asked;
     const since = turnAt ?? await this.previousBriefAt(root.rootId);
-    this.turns.delete(agent.id);
     let stated = await this.sources(agent.id, since, turnId, endedAt);
     const read = () => (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
     if (outcome.kind === "failed" && this.o.briefs?.settlePicks) await this.picksFirst(agent.id, await read());
@@ -920,8 +921,9 @@ export class Inbox {
     // is the best guess (an agent that holds its own prompt is its own root); reconcilePermissions clears any other.
     const asked = this.pending.get(key);
     const on = asked?.on ?? (await this.root(agent)).rootId;
-    // Another agent's prompt with the same id is on that entry too: its flag stays until that one is over (reconcilePermissions).
-    if ([...this.pending].some(([other, { on: at }]) => other !== key && at === on && other.slice(other.indexOf(":") + 1) === requestId)) { if (asked) this.pending.delete(key); return; }
+    if (asked) this.pending.delete(key);
+    // Another prompt with the same id is on that entry too: its flag stays until that one is over (reconcilePermissions).
+    if ([...this.pending].some(([other, { on: at }]) => at === on && other.slice(other.indexOf(":") + 1) === requestId)) return;
     await this.clearPermissions([{ agentId: on, requestId }]);
   }
   private async clearPermissions(answered: { agentId: string; requestId: string; at?: string }[]): Promise<void> {
@@ -976,8 +978,9 @@ export class Inbox {
       const a = byId.get(agentId) ?? unlisted.get(agentId);
       return a === undefined || !!a && !a.archivedAt && (a.pendingPermissionIds?.includes(requestId) ?? true);
     };
-    // Not one asked again since.
-    for (const p of unflagged) if (this.pending.get(p.key) === p.asked && !stillAsks(p)) this.pending.delete(p.key);
+    // One that is over no longer counts, also while another with its id holds their row. Not one asked again since.
+    const forget = (asked: ReturnType<typeof prompts>) => { for (const p of asked) if (this.pending.get(p.key) === p.asked && !stillAsks(p)) this.pending.delete(p.key); };
+    forget(unflagged);
     const answered: { agentId: string; requestId: string; at: string }[] = [];
     for (const { rootId, requestId, at } of rows) {
       const askers = prompts().filter(p => p.asked.on === rootId && p.requestId === requestId);
@@ -986,7 +989,7 @@ export class Inbox {
       // Someone else may have asked under this id before a restart, so an agent that shows it counts beside the known askers.
       const shows = ({ pendingPermissionIds: ids }: AgentInfo) => ids ? requestId === "import" ? ids.length > 0 : ids.includes(requestId) : !askers.length;
       if (!held) await eachAtOnce(agents.filter(a => !a.archivedAt && a.workspaceId === byId.get(rootId)!.workspaceId && shows(a)), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
-      if (held) continue;
+      if (held) { forget(askers); continue; }
       answered.push({ agentId: rootId, requestId, at });
     }
     if (answered.length) await this.clearPermissions(answered);
