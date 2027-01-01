@@ -1,9 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { workAsked, approvalCovers, startApproval, startAsk } from "../shared/overseer";
+import { workAsked, approvalCovers, startApproval as approvalOf, startAsk as askOf } from "../shared/overseer";
+import { plainApostrophes } from "../shared/apostrophes";
 import { briefAnswer, briefAnswers } from "../shared/brief";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { answerMessage } from "../shared/questions";
+
+/** The signs people type for the apostrophe in "don't": each sentence below counts the same with any of them. */
+const SIGNS = ["\u2019", "\u2018", "\u02bc", "\u00b4", "`"], others = (text: string) => /\p{L}'\p{L}/u.test(text) ? SIGNS.map(s => text.replace(/(?<=\p{L})'(?=\p{L})/gu, s)) : [];
+const startApproval: typeof approvalOf = (message, ...rest) => {
+  const found = approvalOf(message, ...rest);
+  for (const m of others(message ?? "")) assert.deepEqual(approvalOf(m, ...rest), found, m);
+  return found;
+};
+const startAsk: typeof askOf = (turns, ...rest) => {
+  const found = askOf(turns, ...rest);
+  for (const i of SIGNS.keys()) if (turns.some(t => others(t.message).length)) assert.deepEqual(askOf(turns.map(t => ({ ...t, message: others(t.message)[i] ?? t.message })), ...rest), found, turns[0]!.message);
+  return found;
+};
 
 // One corpus of how the developer asks the Overseer for new work, and how they don't
 // (the-overseer-starts-what-the-developer-asked). Each row: the developer's message, what the Overseer said before it
@@ -306,6 +320,16 @@ test("typed on a question: a request with a condition waits, and an instruction 
   // Without options a yes waits for whatever may be a condition; under Something else and in the chat it is read as before.
   for (const m of ["yes unless Dana objects", "yes, only if Dana agrees", "yes as long as CI is green", "yes on Monday", "do it unless Dana objects", "yes, send me the plan and start it once I say so", "yes, when you can", "yes. If it fails, tell me"]) assert.deepEqual([starts(ONE, m), starts(ONE, m, true), !!startApproval(m, ONE)], [false, true, true], m);
   for (const m of ["yes", "yes please", "yes, start it", "yes, use the small fixture", "yes, before the release", "yes, and send me the link once it's up", "yes, then merge it once the checks pass", "yes, let me know when it's done"]) assert.equal(starts(ONE, m), true, m);
+});
+
+test("the apostrophe of a phone or an editor is one, and quotes around words stay quotes", () => {
+  const ONE = "Should I start a new workspace for ACME-12?";
+  for (const sign of SIGNS) {
+    assert.equal(plainApostrophes(`don${sign}t, #12${sign}s, I${sign}ll`), "don't, #12's, I'll");
+    for (const m of [`yes, and don${sign}t start it yet`, `ok but don${sign}t start yet`]) assert.equal(startApproval(m, ONE), null, m);
+    assert.ok(startApproval(`yes, it${sign}s fine`, ONE));
+  }
+  for (const text of ["\u2018merge it\u2019", "say \u2018yes\u2019 or \u2018no\u2019", "run `build` now", "the users\u2019 list"]) assert.equal(plainApostrophes(text), text);
 });
 
 test("a request put off in the same message takes back an earlier one too", () => {
