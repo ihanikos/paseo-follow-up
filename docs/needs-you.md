@@ -148,17 +148,19 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     for a failure or a pause, the answer for a permission, and for an ask the answer or a later turn as below. Then its
     parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
     flagged once whichever entry it was on. Reconciliation follows one table (above `reconcilePermissions`,
-    `server/inbox.ts`). A row whose agent is archived or not listed is left alone. When the worker saw who asked, only
-    they count, wherever they moved since: the row holds until Paseo shows their prompt no longer. An archived or deleted
+    `server/inbox.ts`). A row whose agent is archived or not listed is left alone. When the worker saw who asked, the
+    row holds until Paseo shows their prompt no longer, wherever they moved since. An archived or deleted
     asker is over; unknown prompts or no answer hold. One the list lacks (a helper) is itself asked about, at most once
     per 30 seconds. The same decides how long a prompt is remembered once its flag was cleared another way (no Stop-hook
     nudge meanwhile). The worker remembers who asked only until it restarts. For a prompt from before that ("import", or
     a request the last worker recorded), the row holds while a live agent of its workspace that may report to the row's
     agent shows it or has unknown prompts, and only Paseo's answer about each parent rules one out (`mayReportTo`). So
     after a restart a helper's own prompt leaves its parent's row at the next check, also while the helper still shows
-    it. Two agents' prompts with one request id are one flag on a shared row: it stays until both are over, with the
-    words of the last one asked (of two asked before a restart, the first answer clears it). A check clears only the
-    flag it read, never one raised since.
+    it. Two agents' prompts with one request id are one flag on a shared row, with the words of the last one asked. The
+    event of one answer clears it, unless the worker saw the other one asked too. So when the other was asked before a
+    restart, it clears while that prompt is still open. A check (no event arrived) leaves it while either prompt shows,
+    a helper's from before a restart excepted; beside an asker the worker saw, another agent's unknown prompts don't
+    count. A check clears only the flag it read, never one raised since.
   - **A subagent has a row only for an alert it holds** (`holdsOwnAlert`), and the row shows that alert alone
     (`ownAlert`). A flag about its PR (red CI, threads, reviewers, merged or closed) draws no row, and never moves its
     turns: its parent still reports its failures, permissions and pauses. A finish left on the subagent's entry draws

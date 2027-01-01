@@ -940,8 +940,9 @@ export class Inbox {
    *
    * | Row's agent             | Who asked     | The row |
    * | archived, or not listed | any           | is left alone, and nobody is asked about |
-   * | live                    | known         | holds while one of them may still ask (`stillAsks`); no one else counts |
+   * | live                    | known         | holds while one of them may still ask (`stillAsks`) |
    * | live                    | not known (*) | holds while a live agent of its workspace that may report to it shows the prompt, or has unknown prompts |
+   * | live                    | both          | holds while either does; unknown prompts of an agent not known to have asked don't count |
    *
    * `stillAsks`: archived or gone, no; else its prompts say, and unknown prompts or no answer are a yes.
    * (*) "import", or a request from before a restart: `pending` is in memory only.
@@ -982,8 +983,9 @@ export class Inbox {
       const askers = prompts().filter(p => p.asked.on === rootId && p.requestId === requestId);
       let held = askers.some(stillAsks);
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
-      const shows = ({ pendingPermissionIds: ids }: AgentInfo) => !ids || (requestId === "import" ? ids.length > 0 : ids.includes(requestId));
-      if (!askers.length) await eachAtOnce(agents.filter(a => !a.archivedAt && a.workspaceId === byId.get(rootId)!.workspaceId && shows(a)), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
+      // Someone else may have asked under this id before a restart, so an agent that shows it counts beside the known askers.
+      const shows = ({ pendingPermissionIds: ids }: AgentInfo) => ids ? requestId === "import" ? ids.length > 0 : ids.includes(requestId) : !askers.length;
+      if (!held) await eachAtOnce(agents.filter(a => !a.archivedAt && a.workspaceId === byId.get(rootId)!.workspaceId && shows(a)), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
       if (held) continue;
       answered.push({ agentId: rootId, requestId, at });
     }

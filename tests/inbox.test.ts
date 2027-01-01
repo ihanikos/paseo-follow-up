@@ -877,15 +877,17 @@ test("D3: of two subagents' prompts with one request id, answering either leaves
     } finally { await done(); }
   });
 });
-test("D3: two parents' subagents with one request id: answering one clears its own parent's flag", async () => {
+test("D3: two parents' subagents with one request id: answering one clears its own parent's flag", async t => { for (const by of ["its event", "no event"]) await t.test(`by ${by}`, async () => {
+  let now = Date.parse(at(1));
   const [one, two] = ["one", "two"].map(id => agent({ id, parentAgentId: `main-${id}`, pendingPermissionIds: ["p"] })) as [AgentInfo, AgentInfo];
-  const { inbox, rows, done } = await unlisted([...["main-one", "main-two"].map(id => agent({ id, pendingPermissionIds: [] })), one, two]);
+  const { inbox, rows, done } = await unlisted([...["main-one", "main-two"].map(id => agent({ id, pendingPermissionIds: [] })), one, two], { now: () => now });
   try {
     for (const sub of [one, two]) await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
-    await inbox.permissionResolved(one, "p");
+    one.pendingPermissionIds = []; now += 31_000;
+    if (by === "its event") await inbox.permissionResolved(one, "p"); else await inbox.reconcilePermissions();
     assert.deepEqual([(await rows()).filter(r => r.length > 1), inbox.pendingPermissions()], [[["main-two", "permission"]], ["main-two"]]);
   } finally { await done(); }
-});
+}); });
 test("D3: a helper's prompt is asked about only while the row it is on can clear: not once that agent is archived, and again when it is back", async () => {
   const clock = { now: Date.parse(at(1)) }, main = agent({ id: "main", pendingPermissionIds: [] }), helper = agent({ id: "helper", parentAgentId: "main", background: true, pendingPermissionIds: ["p"] });
   let reads = 0;
@@ -924,6 +926,8 @@ test("D3: a permission row holds or clears by who asked, what Paseo shows of the
     [`a ${asked} asker, prompts unknown`]: { asked, now: unknown, left: true, reads }, [`a ${asked} asker, archived`]: { asked, now: archived, left: false, reads },
     [`a ${asked} asker, deleted`]: { asked, now: "gone", left: false, reads: 1 }, [`a ${asked} asker, open, its row's agent archived`]: { asked, now: open, root: archived, left: true, reads: 0 },
     [`a ${asked} asker, answered, its row's agent archived`]: { asked, now: answered, root: archived, left: true, reads: 0 }, [`a ${asked} asker, answered, its row's agent not listed`]: { asked, now: answered, root: "gone", left: true, reads: 0 },
+    [`a ${asked} asker, answered, another subagent's from before a restart open`]: { asked, now: answered, also: { parentAgentId: "main", ...open }, left: true, reads },
+    [`a ${asked} asker, answered, an unrelated agent open`]: { asked, now: answered, also: open, left: false, reads },
     [`a ${asked} asker, answered, another subagent's prompts unknown`]: { asked, now: answered, also: { parentAgentId: "main", ...unknown }, left: false, reads },
     [`a ${asked} asker, answered, an agent behind a lost parent with unknown prompts`]: { asked, now: answered, also: { parentAgentId: "lost", ...unknown }, left: false, reads },
   }; };
@@ -932,6 +936,8 @@ test("D3: a permission row holds or clears by who asked, what Paseo shows of the
     [`${asked}, a subagent's prompts unknown`]: { asked, now: unknown, left: true }, [`${asked}, a subagent archived`]: { asked, now: archived, left: false },
     [`${asked}, another agent of the workspace open`]: { asked, now: answered, also: open, left: false }, [`${asked}, another agent's prompts unknown`]: { asked, now: answered, also: unknown, left: false },
     [`${asked}, an agent whose parent is deleted, prompts unknown`]: { asked, now: answered, also: { parentAgentId: "lost", ...unknown }, left: false },
+    [`${asked}, an agent open whose parent can't be looked up`]: { asked, now: answered, also: { parentAgentId: "unreachable", ...open }, left: true },
+    [`${asked}, one in another workspace open whose parent can't be looked up`]: { asked, now: answered, also: { parentAgentId: "unreachable", workspaceId: "w2", ...open }, left: false },
     [`${asked}, answered, its row's agent archived`]: { asked, now: answered, root: archived, left: true },
   });
   const cases = { ...known("listed"), ...known("helper"), "a helper asker, no answer from Paseo": { asked: "helper", now: "fails", left: true, reads: 1 } as Case, ...unseen("restart"), ...unseen("import") };
@@ -939,7 +945,7 @@ test("D3: a permission row holds or clears by who asked, what Paseo shows of the
     const clock = { now: Date.parse(at(1)) }, main = agent({ id: "main", pendingPermissionIds: [] }), sub = agent({ id: "sub", parentAgentId: "main", ...(asked === "helper" ? { background: true } : {}), ...open });
     let agents = [main, sub, ...also ? [agent({ id: "also", pendingPermissionIds: [], ...also })] : []], reads = 0, fails = false;
     const { inbox, done } = await unlisted(agents, { now: () => clock.now, directory: { agents: async () => agents.filter(a => !a.background),
-      agent: async (id, purpose) => { if (!purpose) reads++; if (fails) throw new Error("Unavailable"); return agents.find(a => a.id === id) ?? null; } } });
+      agent: async (id, purpose) => { if (!purpose) reads++; if (fails || id === "unreachable") throw new Error("Unavailable"); return agents.find(a => a.id === id) ?? null; } } });
     const flagged = async () => needs((await inbox.store.snapshot()).entries.main).includes("permission");
     try {
       if (asked === "restart" || asked === "import") await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: asked === "import" ? "import" : "p", detail: "Push?" } }]);
