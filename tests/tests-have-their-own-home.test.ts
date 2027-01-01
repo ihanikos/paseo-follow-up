@@ -41,7 +41,7 @@ test("a test file's home and Paseo home are its own", () => {
 test("with the preload, a test file and its children get a home and config dirs of their own, whatever they inherit", async t => {
   const developer = await tempDir(t, "fu-developer-");
   const inherited = { HOME: developer, USERPROFILE: developer, PASEO_HOME: join(developer, ".paseo"), CLAUDE_CONFIG_DIR: join(developer, ".claude"), CLAUDE_SECURESTORAGE_CONFIG_DIR: join(developer, ".claude"), CODEX_HOME: join(developer, ".codex"), GH_CONFIG_DIR: join(developer, "gh"),
-    XDG_CONFIG_HOME: join(developer, ".config"), XDG_DATA_HOME: join(developer, ".local/share"), XDG_STATE_HOME: join(developer, ".local/state"), XDG_CACHE_HOME: join(developer, ".cache") };
+    XDG_CONFIG_HOME: join(developer, ".config"), XDG_DATA_HOME: join(developer, ".local/share"), XDG_STATE_HOME: join(developer, ".local/state"), XDG_CACHE_HOME: join(developer, "cache") };
   // Each process says what it sees and writes where a CLI's settings would go; the second is a plain child of the first.
   const says = `const { mkdirSync, writeFileSync } = require("node:fs"), { join } = require("node:path"), home = require("node:os").homedir();
     const claude = process.env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"); mkdirSync(claude, { recursive: true }); writeFileSync(join(claude, "settings.json"), "{}");

@@ -1,6 +1,6 @@
 1707. **Tests write only in their own home** (`tests-write-only-in-their-own-home`). A file under `tests/` never writes,
    creates, moves or removes anything at a path from `homedir()`, `userInfo().homedir`, `HOME`, `USERPROFILE`,
-   `PASEO_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR` or an `XDG_*_HOME` unless it pointed that variable at a
+   `PASEO_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GH_CONFIG_DIR` or `XDG_{CONFIG,DATA,STATE,CACHE}_HOME` unless it pointed that variable at a
    temp dir first: it may run directly, without the suite's preload. With the preload (`tests/hermetic-env.mjs`) the
    file and the processes it starts also get a home of their own and none of the inherited config dirs. `homedir()` is
    never mocked. 2026-12-31: `tests/background-ai-with-room.test.ts`, run directly, replaced the developer's

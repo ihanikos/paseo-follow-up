@@ -23,6 +23,7 @@ const UNSAFE: Record<string, string> = {
   "a template and a +": "await mkdir(`${process.env.HOME}/.claude`); await mkdir(process.env.HOME + \"/.codex\");",
   "a fallback": `const dir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"); await unlink(join(dir, "x"));`,
   "process.env destructured or aliased": `const { CODEX_HOME: codex } = process.env; await mkdir(codex!); const env = process.env; await mkdir(env["USERPROFILE"]!);`,
+  "process.env imported": `import { env } from "node:process"; mkdirSync(join(env.HOME!, ".claude"));`,
   "a loop over paths": `for (const dir of [join(homedir(), ".claude"), join(homedir(), ".codex")]) mkdirSync(dir);`,
   "moved or linked onto it": `await rename(join(dir, "a"), join(homedir(), "a")); copyFileSync("a", join(homedir(), "a")); symlinkSync(dir, join(homedir(), "a"));`,
   "moved away from it": `renameSync(join(homedir(), ".claude"), dir);`,
@@ -41,6 +42,7 @@ const SAFE: Record<string, string> = {
   "a home set with Object.assign": `Object.assign(process.env, { HOME: dir, PASEO_HOME: join(dir, ".paseo") }); await mkdir(process.env.PASEO_HOME!); await mkdir(homedir());`,
   "a child's environment": `const env = { ...process.env, HOME: dir }; await mkdir(join(env.HOME, "x"));`,
   "the same name in another scope": `{ const home = homedir(); readFileSync(home); } { const home = tempDirSync(); mkdirSync(home); } const f = (home: string) => mkdirSync(home);`,
+  "a database opened there, not a file": `Database.open(join(process.env.PASEO_HOME!, "db"), { readonly: true });`,
   "a mention": `const text = 'writeFileSync(join(homedir(), "x"))'; // rmSync(homedir())`,
 };
 
@@ -55,6 +57,12 @@ test("tests-write-only-in-their-own-home: the test that replaced the developer's
 });
 for (const [what, source] of Object.entries(UNSAFE)) test(`tests-write-only-in-their-own-home: found: ${what}`, () => assert.notDeepEqual(lines(source), []));
 for (const [what, source] of Object.entries(SAFE)) test(`tests-write-only-in-their-own-home: allowed: ${what}`, () => assert.deepEqual(lines(source), []));
+
+test("tests-write-only-in-their-own-home: variables set from each other, over and over, are read at once", { timeout: 10_000 }, () => {
+  const steps = "a = join(b, a); b = join(a, b); ".repeat(40);
+  assert.deepEqual(lines(`let a = dir, b = dir; ${steps} mkdirSync(a);`), []);
+  assert.deepEqual(lines(`let a = dir, b = dir; ${steps} b = homedir(); mkdirSync(a);`), [1]);
+});
 
 test("tests-write-only-in-their-own-home: no file under tests/ writes to a home or config dir it didn't make", () => {
   const files = (readdirSync("tests", { recursive: true }) as string[]).filter(f => /\.[cm]?[jt]sx?$/.test(f) && !f.includes("node_modules"));
