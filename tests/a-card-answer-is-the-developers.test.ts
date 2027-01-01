@@ -107,7 +107,9 @@ test("a-card-answer-is-the-developers: what they type on a question without opti
     [ASKS, "yes, use the current workspace"], [ASKS, "yes \u2014 no new workspace"], [ASKS, "B \u2014 no new workspace"], [OTHER, "A \u2014 no new workspace please"]] as const) {
     assert.equal(starts(title, here), undefined, here); assert.equal(asks(title, here), false, here); assert.equal(other(title, here), null, here);
   }
-  for (const yes of ["yes, start it. Here is the log", "yes, not ACME-13", "yes, the notes are here: notes.md"]) assert.deepEqual(starts(ASKS, yes), ["ACME-12"], yes);
+  for (const yes of ["yes, start it. Here is the log", "yes, the notes are here: notes.md"]) assert.deepEqual(starts(ASKS, yes), ["ACME-12"], yes);
+  // A word that refuses something makes it a card there, and is an instruction under Something else.
+  assert.equal(starts(ASKS, "yes, not ACME-13"), undefined); assert.deepEqual(other(ASKS, "yes, not ACME-13")?.keys, ["ACME-12"]);
   // Something else has the same "yes".
   for (const q of [OTHER, "Should the new workspace use the small fixture?"]) assert.equal(other(q, "yes"), null, q);
   assert.deepEqual(other(ASKS, "yes")?.keys, ["ACME-12"]);

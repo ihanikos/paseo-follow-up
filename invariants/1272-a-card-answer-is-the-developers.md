@@ -10,7 +10,7 @@
    agent gets the note of the decision that started it, never a skipped one's (`decisionStart`, `shared/overseer.ts`). When an
    ordinary agent calls `start_workspace` (`any-agent-starts-a-workspace`), what they type on a question without options
    reads like their words in the chat: a typed "yes" counts only when the question asks for the start or the answer says
-   "in a new workspace", and an answer that keeps the work here ("no new workspace", "do it here"), typed or picked,
+   "in a new workspace", any word in it that may put a condition on the start or refuse something leaves it a card, and an answer that keeps the work here ("no new workspace", "do it here"), typed or picked,
    never does. For the Assistant typed words are a quote like any other (`a-true-quote-starts-it`). 2026-12-23, on 2.10.1: the developer
    approved a start on one decision of the Assistant's card, and `start_workspace` answered that their latest message
    didn't ask for one. Guarded by `tests/a-card-answer-is-the-developers.test.ts`, from the card to the gate.

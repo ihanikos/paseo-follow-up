@@ -1,6 +1,7 @@
 import { NAMED_REF_IN_TEXT, parsePrKey, samePrKey } from "../shared/forge";
 import { clipText } from "../shared/clip-text";
 import { linkOf } from "../shared/link-end";
+import { plainApostrophes } from "../shared/apostrophes";
 import { onlyWork, plainNames, shortSteps } from "./step-words";
 
 /**
@@ -133,7 +134,7 @@ const LEAD = /(?:^|[,;:\u2013-] ?)(?:(?:so|then|ok|okay|now|and)\b,? )*(?:(?:sha
 /** Signs that say nothing about the order. Any other ("stop", a thumb down) can't be read. */
 const SIGNS = /[\u{1F680}\u{1F44D}\u{1F64F}\u{1F389}\u{1F64C}\u{1F4AA}\u{1F525}\u{1F600}-\u{1F60A}\u{1F642}\u{1F3FB}-\u{1F3FF}\u2705\u2764\uFE0F]|:(?:rocket|\+1|thumbsup|pray|tada|white_check_mark|fire|heart):/gu;
 
-const flat = (s: string) => s.replace(/\u2019/g, "'").replace(/\s+/g, " ").trim();
+const flat = (s: string) => plainApostrophes(s).replace(/\s+/g, " ").trim();
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 type Ref = { kind: "number"; repo: string | null; number: number } | { kind: "workspace"; title: string };
 const TOKEN = /\u0001(\d+)\u0001/g;
@@ -147,7 +148,7 @@ const asksBehind = (link: string) => { const all = link.replace(/[\p{So}\p{Cf}\u
 /** The names in a text, each put in as a token, so a title with "and" in it is one name. `asked`: what to put behind a link with a question mark. */
 function named(raw: string, known: Known, asked = ""): { text: string; refs: Ref[] } {
   const refs: Ref[] = [], put = (r: Ref) => ` \u0001${refs.push(r) - 1}\u0001 `;
-  let text = raw.replace(/\u2019/g, "'").replace(/\b(prs?|issues?)#(?=\d)/gi, "$1 #");
+  let text = plainApostrophes(raw).replace(/\b(prs?|issues?)#(?=\d)/gi, "$1 #");
   text = text.replace(/https?:\/\/[^\s/]+\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?(?:pull|issues|merge_requests)\/(\d+)[^\s,;)]*/gi, (all: string, repo: string, n: string) => `${put({ kind: "number", repo: repo.toLowerCase(), number: Number(n) })}${asksBehind(all) ? asked : ""}`);
   const titles = [...titlesOf(known)].filter(t => t.length > 2 && !t.split(" ").every(w => PLAIN.has(w) || SAYS.has(w))).sort((a, b) => b.length - a.length);
   // One that says no or names a condition ("After the release") is a name only where "archive" names it.
@@ -252,9 +253,9 @@ type Event =
   | { kind: "no"; refs: Ref[]; /** Everything its sentence names, also when it couldn't be read. */ names: Ref[]; /** It couldn't be read, so it may be a no. */ unsure: boolean; said: Said };
 
 function read(said: Said, known: Known, talk: Talk): Event[] {
-  const post = POSTS.exec(said.text), titles = titlesOf(known);
+  const words = plainApostrophes(said.text), post = POSTS.exec(words), titles = titlesOf(known);
   // A title in quotes is still that name.
-  const own = plainNames(post ? `${said.text.slice(0, post.index)}${post[1]!.replace(/\s+with(?: (?:this|these|that|the following))?$/i, "")}` : said.text).replace(/"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d/g, (m, a?: string, b?: string) => titles.has(flat(a ?? b ?? "").toLowerCase()) ? a ?? b! : m);
+  const own = plainNames(post ? `${words.slice(0, post.index)}${post[1]!.replace(/\s+with(?: (?:this|these|that|the following))?$/i, "")}` : words).replace(/"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d/g, (m, a?: string, b?: string) => titles.has(flat(a ?? b ?? "").toLowerCase()) ? a ?? b! : m);
   const { text, refs } = named(withoutQuotes(own, QUOTE).replace(SIGNS, " "), known, ASKED);
   let names: Ref[] = [];
   const events: Event[] = [], no = (unsure: boolean, about: Ref[] = []) => { events.push({ kind: "no", refs: about, names, unsure, said }); };
