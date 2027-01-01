@@ -32,6 +32,7 @@ import {
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
 import { AS_IS, BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor, type Said } from "../shared/dispatch";
+import { issueLink } from "../shared/issue-workspace";
 import { askedKeys, withNotes } from "./dispatch";
 import { findQuote, noQuoteLine, REQUEST_USED, shortFor, useOf, type Found, type Quote, type RequestUse } from "./open-requests";
 import { handoffNote, type HandoffOrigin } from "../shared/handoff";
@@ -129,6 +130,8 @@ export type OverseerDeps = {
   enabled(): Promise<boolean>;
   /** The Linear team prefixes Follow-up knows (shared/linked.ts `knownTeams`): keys in the developer's words count only for these. */
   linearTeams?: () => Promise<string[]>;
+  /** Whether a Linear server here has the organization of this issue's link (Dispatch's `linear.reads`). */
+  linearReads?: (key: string, url: string) => Promise<boolean>;
   /** Paseo's provider catalog, for start_workspace's own agent pick when New's dispatch isn't wired (it checks its own). */
   catalog?: () => Promise<Catalog | null>;
   /**
@@ -1037,8 +1040,10 @@ export class Overseer {
   /** `dispatch` on another host, when the Assistant asks for it: start_workspace's own dry run, and its confirm. */
   async dispatchElsewhere(paseo: OverseerPaseo, caller: string, target: { hostId: string; label: string }, asked: string | undefined, input: NonNullable<OutboxItem["dispatch"]>): Promise<object | null> {
     if (!await this.isAssistant(agentActor(caller, null))) return null;
-    const source = parseSource(input.source);
-    return this.planRemote(paseo, target, asked, input, source.kind === "linear" && source.key ? [source.key] : [], [], null);
+    // A tracker's link is the issue Dispatch here reads it as (`readSource`), so its words start it once on either host.
+    const { kind, key, url } = parseSource(input.source), at = kind === "link" ? linearKey(issueLink(url)?.key ?? "") : null;
+    const issue = kind === "linear" ? key : at && await this.d.linearReads?.(at, url!).catch(() => false) ? at : null;
+    return this.planRemote(paseo, target, asked, input, issue ? [issue] : [], [], null);
   }
   /**
    * start_workspace on another host (invariant 505): the same gate (the developer asked for it), then queued for that

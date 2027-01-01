@@ -9,7 +9,7 @@ import { NoSourceError, type SourceDirectory } from "./source-tools";
 import { askAgainAt, heldBy, HeldError, type AiJobs } from "./ai-jobs";
 import type { MorningBriefStore } from "./morning-brief";
 import { artifactLinks, parseChatRefs } from "../shared/morning-brief";
-import { isWorkday, priorityName, refsOf, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
+import { isWorkday, issueId, issueLink, issueOrg, keyOfRef, orgOfRef, priorityName, sameRef, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
 import { chatSearchArgs, parseEvents, rangeArgs } from "../shared/brief-sources";
 import { compassSince, digestLines, suggestions, type CompassSince, type Suggestion } from "../shared/nobody";
 import {
@@ -17,7 +17,7 @@ import {
   HAND_LABEL, HAND_SOURCE, applyNoteAction, cadenceMs, noteLines, noteWho, tellText, type NoteAction,
   noteRole, parseConversation, placeKey, placeNote, presetsView, rankNotes, settleNotes, unguardedWhy, validateExtraction, whoFilter,
   DOC_FILE, READER_MISSING, docBlocks, fileDocId, priorityStrength, ruleUntil, shortHash, syncRuleNotes, trackerRef, type Readers, type Role, type RuleItem,
-  type CompassChange, type CompassFile, type CompassItem, type CompassNote, type CompassSettings, type CompassSource, type Place, type PlaceIndex, type RankCompassNote, type RefuseCode,
+  type CompassChange, type CompassFile, type CompassItem, type CompassNote, type CompassSettings, type CompassSource, type Place, type PlaceIndex, type RankCompassNote, type RefuseCode, noteIssueUrl,
 } from "../shared/compass";
 import { githubRepoQuery, prKeyOf } from "../shared/forge";
 import type { UsageTrigger } from "../shared/usage-record";
@@ -65,6 +65,8 @@ export type CompassDeps = {
   appOpen?: () => boolean;
   /** Issue titles and links the queue's snapshot already holds, so a suggestion names its issue (no read of its own). */
   issues?: () => Promise<ReadonlyMap<string, { title: string; url: string | null }>>;
+  /** The organizations the queue knows (`LinearQueue.knownOrgs`, no read of its own). */
+  orgs?: () => Promise<ReadonlySet<string>>;
   /** Notes changed: AI priority ranks with them, at most once an hour (Ranker.markDue), and the feeds push. */
   onChange?: () => void;
   now?: () => number;
@@ -309,7 +311,7 @@ export class Compass {
     // No guard on this provider: nothing is read at all, so no one's words reach a model that has tools.
     if (blocked) return finish(false, 0, blocked);
     if (!sources.length) return finish(true, 0, null);
-    const index = { ...await this.d.index(), glossary: settings.glossary };
+    const index = { ...await this.d.index(), orgs: await this.orgs(), glossary: settings.glossary };
     let made = 0; const errors: string[] = [];
     for (const source of sources) {
       for (const place of source.places) {
@@ -432,7 +434,7 @@ export class Compass {
       const fresh = v.notes.map(n => { const note = { ...n, place: key }; return { ...note, match: placeNote(note, index) }; });
       made += fresh.length;
       await this.d.store.mutate(f => {
-        f.notes = settleNotes(f.notes as CompassNote[], { now, expiry: settings.expiry, fresh, retracts: v.retracts, updates: v.updates });
+        f.notes = settleNotes(f.notes as CompassNote[], { now, expiry: settings.expiry, fresh, retracts: v.retracts, updates: v.updates, orgs: index.orgs });
         if (v.refused.length) f.refused = [...f.refused, ...v.refused.map(code => ({ at: readAt, code }))].slice(-50);
       });
       cursorAt = Math.max(cursorAt, ...batch.map(i => Date.parse(i.at)));
@@ -513,9 +515,8 @@ export class Compass {
     if (ref.tracker === "linear") {
       if (!this.d.queue) throw new NoSourceError("linear", "list_issues");
       const issues = (await this.d.queue()).filter(i => (ref.scope === "project" ? i.project : i.milestone)?.toLowerCase() === ref.value.toLowerCase());
-      const refOfIssue = refsOf(issues);
       items = issues.map(i => ({
-        ref: refOfIssue(i), key: i.key, title: i.title, kind: "issue" as const, link: i.url, at: i.updatedAt ?? new Date(now).toISOString(),
+        ref: issueId(i), key: i.key, title: i.title, kind: "issue" as const, link: i.url, at: i.updatedAt ?? new Date(now).toISOString(),
         quote: [`${i.key} ${i.title}`, i.due ? `due ${i.due.slice(0, 10)}` : null, priorityName(i.priority), i.state].filter(Boolean).join(" · "),
         until: ruleUntil(i.due, now), strength: plan ? "low" as const : priorityStrength(i.priority) ?? "normal",
       }));
@@ -705,6 +706,8 @@ export class Compass {
     return { view: await this.view(a.workspace || r.note.match.workspace ? { workspace: (a.workspace ?? r.note.match.workspace)! } : {}), told };
   }
 
+  private async orgs(): Promise<ReadonlySet<string>> { return await this.d.orgs?.().catch(() => null) ?? new Set(); }
+
   /** Each workspace's first live note as one line ("Dana: ..."), for Home rows and Catch up. Reads compass.json only. */
   async lines(): Promise<Record<string, string>> {
     const [settings, file] = await Promise.all([this.settings(), this.d.store.read()]);
@@ -719,11 +722,15 @@ export class Compass {
   async why(input: { workspace?: string; issue?: string; note?: string }): Promise<{ notes: unknown[]; needsYou: { suggested: boolean; urgent: boolean; why: string } }> {
     const [settings, file] = await Promise.all([this.settings(), this.d.store.read()]);
     const label = new Map([...settings.sources.map(s => [s.id, s.label] as const), [HAND_SOURCE, HAND_LABEL] as const]);
-    const key = input.issue?.toUpperCase();
+    const at = issueLink(input.issue), ref = at ? `${at.org}/${at.key}` : input.issue;
+    const key = ref && keyOfRef(ref).toUpperCase(), prefix = ref ? orgOfRef(ref) : null;
+    // A ref is one organization's issue: another one's asks aren't about it; one that names only the key is.
+    const fits = (url: string | null) => prefix === null || [null, prefix].includes(issueOrg(url));
+    const orgs = await this.orgs();
     const notes = (file.notes as CompassNote[]).filter(n => n.state === "live" && (input.note ? n.id === input.note
-      : input.workspace ? n.match.workspace === input.workspace : key ? n.keys.some(k => k.toUpperCase() === key) || n.match.issue?.toUpperCase() === key : true));
+      : input.workspace ? n.match.workspace === input.workspace : key ? (n.keys.some(k => k.toUpperCase() === key) || n.match.issue?.toUpperCase() === key) && fits(noteIssueUrl(n, orgs)) : true));
     const all = await this.suggestions();
-    const s = all.find(x => (key && x.key === key) || notes.some(n => n.id === x.note)) ?? null;
+    const s = all.find(x => fits(x.url) && ((key && x.key === key) || notes.some(n => n.id === x.note))) ?? null;
     const routing = settings.routing;
     const why = s ? (s.urgent ? `In Needs you as "Nobody's on it": ${s.reason} (${s.source}), strong enough and due within ${routing.urgentWithinWorkdays} workdays.` : `First in New's My issues: ${s.reason} (${s.source}). Not urgent enough for Needs you (it needs strength ${routing.urgentStrength}, a date within ${routing.urgentWithinWorkdays} workdays and the source's Needs-you switch on).`)
       : input.workspace ? "It has a workspace, so it's no suggestion: its notes reorder AI priority."
@@ -744,10 +751,10 @@ export class Compass {
   async suggestions(known?: ReadonlyMap<string, { title: string; url: string | null }>): Promise<Suggestion[]> {
     const [settings, file] = await Promise.all([this.settings(), this.d.store.read()]);
     if (!file.notes.some(n => n.state === "live" && n.match.issue && !n.match.workspace)) return [];
-    const [clock, index, issues] = await Promise.all([this.d.clock(), this.d.index().catch(() => null), known ? Promise.resolve(known) : this.d.issues?.().catch(() => null) ?? Promise.resolve(null)]);
+    const [clock, index, orgs, issues] = await Promise.all([this.d.clock(), this.d.index().catch(() => null), this.orgs(), known ? Promise.resolve(known) : this.d.issues?.().catch(() => null) ?? Promise.resolve(null)]);
     return suggestions(file.notes as CompassNote[], settings, {
-      now: this.now(), clock, taken: k => !!index?.issueWorkspace(k), removed: new Set(file.removed.map(r => r.note)),
-      issue: k => issues?.get(k) ?? null,
+      now: this.now(), clock, taken: (k, url) => !!index?.issueWorkspace(k, url), removed: new Set(file.removed.map(r => r.note)),
+      issue: k => issues?.get(k) ?? null, orgs,
     });
   }
 
@@ -771,14 +778,33 @@ export class Compass {
     return { name };
   }
 
-  /** "Nobody's on it" Remove on an issue: every live Compass note on it stops suggesting it (the queue's raise is the queue's). */
-  async removeIssue(key: string, undo: boolean): Promise<number> {
-    const file = await this.d.store.read();
-    const k = key.toUpperCase();
-    const ids = file.notes.filter(n => n.state === "live" && n.match.issue?.toUpperCase() === k).map(n => n.id);
+  /**
+   * "Nobody's on it" Remove on an issue: every live Compass note on it stops suggesting it (the queue's raise is the queue's).
+   * `ref`: its key, for every issue with it, or the row's `ref` for that row's own: an ask goes with its organization's
+   * row, and one that another of the `rows` shows too stays. Undo brings back what that row's Remove took (`by`).
+   * Returns how many asks are on it, or for Undo how many came back.
+   */
+  async removeIssue(ref: string, undo: boolean, rows: readonly { key: string; url: string | null; ref?: string }[] = []): Promise<number> {
+    const [file, orgs] = await Promise.all([this.d.store.read(), this.orgs()]);
+    const prefix = orgOfRef(ref), k = keyOfRef(ref).toUpperCase();
+    const notes = (file.notes as CompassNote[]).filter(n => n.state === "live" && n.match.issue?.toUpperCase() === k);
+    if (undo) {
+      const back = new Set(file.removed.filter(r => {
+        const n = notes.find(n => n.id === r.note), its = n && issueOrg(noteIssueUrl(n, orgs));
+        return !!n && (prefix === null || (r.by?.includes("/") ? r.by.toLowerCase() === ref.toLowerCase() : !its || its === prefix));
+      }).map(r => r.note));
+      if (back.size) { await this.d.store.mutate(f => { f.removed = f.removed.filter(r => !back.has(r.note)); }); this.d.onChange?.(); }
+      return back.size;
+    }
+    // Whose row it is says its link: a row with none goes by its server's name, which is no organization.
+    const row = rows.find(r => sameRef(r.ref ?? r.key, ref)), org = row ? issueOrg(row.url) : prefix;
+    const others = rows.filter(r => r !== row && r.key.toUpperCase() === k).map(r => issueOrg(r.url));
+    const known = prefix !== null ? (await this.d.issues?.().catch(() => null))?.get(k)?.url ?? null : null;
+    const on = (n: CompassNote) => { const its = issueOrg(noteIssueUrl(n, orgs) ?? known); return its && (org || !row) ? its === org : !others.some(o => !o || !its || o === its); };
+    const ids = notes.filter(n => prefix === null || on(n)).map(n => n.id);
     if (!ids.length) return 0;
-    const at = new Date(this.now()).toISOString();
-    await this.d.store.mutate(f => { f.removed = undo ? f.removed.filter(r => !ids.includes(r.note)) : [...f.removed.filter(r => !ids.includes(r.note)), ...ids.map(note => ({ note, at }))].slice(-COMPASS.removed); });
+    const when = new Date(this.now()).toISOString();
+    await this.d.store.mutate(f => { f.removed = [...f.removed, ...ids.filter(id => !f.removed.some(r => r.note === id)).map(note => ({ note, at: when, by: ref }))].slice(-COMPASS.removed); });
     this.d.onChange?.();
     return ids.length;
   }

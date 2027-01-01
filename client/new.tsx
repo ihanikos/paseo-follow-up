@@ -136,7 +136,7 @@ function ProjectChips({ plan, c, compact, onPick, other, hostId }: { plan: Dispa
  * the list screen. "Other…" opens the preview, where the full list is.
  */
 function ProjectAsk({ plan, c, compact, onPick, onOther, hostId }: { plan: DispatchPlan; c: Colors; compact: boolean; onPick: (projectId: string) => void; onOther: () => void; hostId: string | null }) {
-  const { ask } = ambiguousNote(plan.source.team, plan.where.reason);
+  const { ask } = ambiguousNote(plan.source.team, plan.where.reason, plan.where.saved);
   return <View style={{ gap: 8 }}>
     <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{ask}</Text>
     <ProjectChips plan={plan} c={c} compact={compact} onPick={onPick} other={{ open: false, onPress: onOther }} hostId={hostId} />
@@ -218,7 +218,7 @@ function Preview({ plan, reply, setReply, overrides, setOverrides, c, compact, b
   const set = (o: Overrides) => setOverrides({ ...overrides, ...o });
   const pr = plan.source.kind === "pr";
   const ambiguous = plan.where.how === "ambiguous";
-  const { ask: askLine, note: noteLine } = ambiguousNote(plan.source.team, plan.where.reason);
+  const { ask: askLine, note: noteLine } = ambiguousNote(plan.source.team, plan.where.reason, plan.where.saved);
   const candidates = (projects ?? plan.where.candidates.map(x => ({ id: x.id, name: x.name }))).map(p => ({ id: p.id, label: p.name, on: p.id === plan.where.projectId, hint: (p as { hint?: string }).hint ?? (plan.where.candidates.find(x => x.id === p.id)?.lastUsed ? "last used" : undefined),
     // Another host's project (a Host row's "other:N") wears that host's icon.
     lead: <ProjectLead projectId={(p as { projectId?: string }).projectId ?? p.id} name={p.name} hostId={(p as { hostId?: string }).hostId ?? projectHost} c={c} /> }));
@@ -240,7 +240,7 @@ function Preview({ plan, reply, setReply, overrides, setOverrides, c, compact, b
       {!!noteLine && <Text style={{ color: c.foreground, fontSize: 12 }}>{noteLine}</Text>}
       <ProjectChips plan={plan} c={c} compact={compact} onPick={projectId => set({ projectId })} other={{ open: open === "project", onPress: () => { loadProjects(); toggle("project"); } }} hostId={projectHost} />
     </View>
-      : <Field c={c} compact={compact} label="Project" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.where.how === "words" ? plan.where.reason : plan.where.guess ? "Guess: last used project" : plan.where.how === "picked" && plan.source.team ? `Saved for ${plan.source.team} · change it in Settings → ${NEW_WORK}` : plan.where.reason}</Text>}>
+      : <Field c={c} compact={compact} label="Project" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.where.how === "words" ? plan.where.reason : plan.where.guess ? "Guess: last used project" : plan.where.saved && plan.source.team ? `Saved for ${plan.source.team} · change it in Settings → ${NEW_WORK}` : plan.where.reason}</Text>}>
         <Chip c={c} compact={compact} lead={<ProjectLead projectId={plan.where.projectId} name={plan.where.projectName ?? ""} hostId={projectHost} c={c} />} label={plan.where.projectName ?? "Pick"} dashed={plan.where.guess} open={open === "project"} accessibilityLabel={`Project: ${plan.where.projectName}. Change`} onPress={() => { loadProjects(); toggle("project"); }} />
       </Field>}
     {open === "project" && <Choices c={c} compact={compact} items={candidates} onPick={id => { if (pickProject) pickProject(id); else set({ projectId: id }); setOpen(null); }} onClose={() => setOpen(null)} />}

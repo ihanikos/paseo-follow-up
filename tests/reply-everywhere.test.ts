@@ -167,6 +167,9 @@ test("two organizations' issues with one key: the reply names, reaches and marks
   // What can go with it (images) is asked under the same name.
   assert.deepEqual([await replyReader(d, { issue: globex }), await replyReader(d, { issue: "EX-7" })], ["assistant-agent", null]);
   assert.equal(sent.length, 1);
+  // With one row of that key, an agent may name it by the key alone.
+  const alone = replyRecipient({ issue: "EX-7" }, world({ issues: [rows[1]!] }));
+  assert.equal("title" in alone && alone.title, rows[1]!.title);
   const held = withReply({}, marks[0]!, rows[1]!.title, t0);
   assert.deepEqual(rows.map(n => !!repliedAt(held, replyKey({ issue: issueRef(n) }), n.title)), [false, true]);
   // The app: opening one row's field leaves the other's closed and empty, and the press names that row.
@@ -729,4 +732,11 @@ test("two images whose short print collides are still two images", async () => {
   const ids = sentReplies().map(i => i.replyId);
   assert.equal(ids[0], ids[1]); assert.notEqual(ids[1], ids[2]);
   await act(async () => { r.unmount(); });
+});
+
+test("a reply finds its row by the issue's name in any case, as Remove does", () => {
+  const need = (key: string, ref: string) => ({ key, ref, title: `${ref} title`, url: null, due: null, raisedTo: 1, at: t0, reasons: [] });
+  const x = world({ issues: [need("EX-7", "acme/EX-7"), need("EX-7", "globex/EX-7"), need("EX-9", "acme/EX-9"), need("ACME/APP#42", "/ACME/APP#42")] as never });
+  const found = (issue: string) => { const r = replyRecipient({ issue }, x); return "refusal" in r ? null : r.title; };
+  assert.deepEqual(["GLOBEX/ex-7", "ex-9", "acme/app#42", "ex-7"].map(found), ["globex/EX-7 title", "acme/EX-9 title", "/ACME/APP#42 title", null], "a key two rows have still names neither");
 });

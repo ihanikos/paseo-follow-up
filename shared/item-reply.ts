@@ -9,6 +9,7 @@ import { clipText } from "./clip-text";
 import { isSecretRowKey, SECRET_SOURCE } from "./secret-requests";
 import { groupNeeds } from "./needs-group";
 import { allQuestions } from "./outside-run";
+import { sameRef } from "./linear-queue";
 
 /**
  * A Reply on anything put in front of the developer (everything-in-needs-you-takes-a-reply, docs/needs-you.md#reply-to-anything):
@@ -71,7 +72,7 @@ export type ReplyTarget = z.infer<typeof replyTargetSchema>;
 export const replyImageTargetSchema = lazySchema(() => z.strictObject({ kind: z.literal("reply"), about: replyTargetSchema }));
 export type ReplyImageTarget = z.infer<typeof replyImageTargetSchema>;
 
-/** What a "Nobody's on it" row is called everywhere (its Reply, mark, draft and Remove): its key, or its `ref` where two organizations' issues share the key. */
+/** What a "Nobody's on it" row is called everywhere (its Reply, mark, draft and Remove): its `ref`, which names its organization, else its key. */
 export const issueRef = (n: { key: string; ref?: string }): string => n.ref ?? n.key;
 /** One key per item, for its mark and its draft. */
 export const replyKey = (t: ReplyTarget): string =>
@@ -142,7 +143,9 @@ export function replyRecipient(target: ReplyTarget, x: ReplyWorld): ReplyTo | { 
     return { agentId, workspaceId: null, title: a.title, what: alertWhat(a), says: a.detail, secret: a.action?.field?.secret ? { name: a.action.field.label } : null };
   }
   if ("issue" in target) {
-    const i = x.issues.find(i => issueRef(i) === target.issue);
+    // A bare key (an agent's) means a row only while no other organization's row has it.
+    const keyed = x.issues.filter(i => sameRef(i.key, target.issue));
+    const i = x.issues.find(i => sameRef(issueRef(i), target.issue)) ?? (keyed.length === 1 ? keyed[0] : undefined);
     if (!i) return { refusal: GONE };
     if (!x.assistant) return { refusal: NOBODY };
     return { agentId: x.assistant, workspaceId: null, title: i.title, what: `issue ${i.key}, which nobody is working on`, says: i.reasons.map(r => `${r.line} (${r.source})`).join("; "), secret: null };

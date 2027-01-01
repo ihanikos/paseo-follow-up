@@ -13,9 +13,9 @@ import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
   ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, NOTE_LEAD, alsoLine, asRendered, KIND_WORD, LIST_SHOWN, RECORDS_MAX, REPLY_LINE, UNDO_WINDOW_MS, ASSISTANT_UNDO_MS, type Said, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
-  effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
+  effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, teamOrgs, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
-  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type OpenThread, type WhereProject, type TYPED_PARTS,
+  type ActionAgent, type TeamOrgs, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type OpenThread, type WhereProject, type TYPED_PARTS,
 } from "../shared/dispatch";
 import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
@@ -24,11 +24,12 @@ import { TurnBusy, type SendHandle } from "../shared/send-behavior";
 import { sendToAgent } from "./worker-send";
 import { lazySchema } from "../shared/lazy-schema";
 import type { LinearIssue } from "../shared/linear-issues";
-import { issueId } from "../shared/linear-queue";
+import { answersLink, issueLink, issueOrg, mayBeSame } from "../shared/linear-queue";
 import { assistantStart, handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 import { AS_IS, actionsForDeveloper, savedActions } from "../shared/dispatch";
+import { linearKey, teamOf } from "../shared/linked";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
 import type { LinearList } from "./linear-issues";
 import { NO_PROJECT_ID } from "../shared/settings";
@@ -95,12 +96,14 @@ export type DispatchDeps = {
    */
   featureGate?: (id: "dispatch:run") => Promise<boolean>;
   store: DispatchStore;
-  linear: { list(o?: { limit?: number; fresh?: boolean }): Promise<LinearList>; /** `url`: the link it was started from; the server whose queue lists that issue reads it. */ get(key: string, url?: string | null): Promise<LinearIssue | null>; search(query: string): Promise<LinearList> };
+  linear: { list(o?: { limit?: number; fresh?: boolean }): Promise<LinearList>; /** `url`: the link it was started from; the server whose queue lists that issue reads it. */ get(key: string, url?: string | null): Promise<LinearIssue | null>; /** Whether a server here lists the link's organization, so `get` asks it. Absent: every link. */ reads?(key: string, url: string): Promise<boolean>; search(query: string): Promise<LinearList> };
   /** A GitHub issue or PR, read in process (server/github-api.ts); null when it can't be read. */
   github?: (kind: "issue" | "pr", repo: string, number: number) => Promise<GithubItem | null>;
   projects(): Promise<DispatchProject[]>;
   /** Team key -> project id -> tracked workspaces (archived included) with that team's issue linked. */
   learned(): Promise<Record<string, Record<string, number>>>;
+  /** Which Linear organizations have each team key, and where their work is (`teamOrgs`), the dispatches' own included. Absent: only those. */
+  teamOrgs?(started: DispatchRecord[]): Promise<TeamOrgs>;
   /** An unarchived workspace that already has this source (its linked key, or for a PR its owner). */
   existing(source: DispatchSource): Promise<ExistingWorkspace | null>;
   /**
@@ -298,6 +301,10 @@ export class DispatchService {
       projects: projects.map(p => ({ id: p.id, name: p.name, repo: p.repo, worktree: p.worktree })),
     };
   }
+  private async orgs(file: DispatchFile): Promise<TeamOrgs> {
+    const started = Object.values(file.records);
+    return await this.d.teamOrgs?.(started).catch(() => null) ?? teamOrgs({ linked: [], started, projectOf: () => null });
+  }
   /** What New lists when it opens: the developer's Linear issues (one shared read a minute) and the latest dispatches. */
   async sources(o: { fresh?: boolean; query?: string } = {}) {
     await this.requireOn();
@@ -307,15 +314,18 @@ export class DispatchService {
     ]);
     // Each row's "-> project" (or "-> which project?") and its live workspace, so the list says where Enter would go.
     // a-taken-issue-is-not-a-suggestion: an issue a live workspace has is listed in `taken`, never offered as new work.
+    // By key alone: the listed issues are one server's, so no two share one. Another organization's suggestion gets no route (`withSuggestions`).
     const routes: Record<string, SourceRoute> = {};
+    const orgs = await this.orgs(file);
     const taken = this.d.taken ? await this.d.taken().catch(() => null) : null;
     await Promise.all(linear.issues.map(async issue => {
       const source = linearSource(issue);
-      const existing = taken ? holderOf(taken, issue.key) : await this.d.existing(source).catch(() => null);
-      const where = resolveWhere({ source, projects, picked: null, rules: file.rules, learned, lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
+      const existing = taken ? holderOf(taken, issue.key, issue.url) : await this.d.existing(source).catch(() => null);
+      const where = resolveWhere({ source, projects, picked: null, rules: file.rules, learned, orgs, lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
       routes[issue.key] = { project: where.projectName, guess: where.guess, existing: existing ? { workspaceId: existing.workspaceId, title: existing.title, state: existing.state } : null };
     }));
     // Compass's suggestions: never on a search (a search is the developer's own words), and only issues nobody has.
+    // Every one goes along, also when a listed issue of another organization has its key: New tells them apart (`withSuggestions`).
     const compass = o.query ? [] : (await this.d.compass?.().catch(() => []) ?? []).map(x => ({ key: x.key, title: x.title, url: x.url, reason: x.reason, source: x.source, note: x.note, urgent: x.urgent }));
     return { linear, routes, taken: linear.issues.filter(i => routes[i.key]?.existing).map(i => i.key), recent: recentRecords(file.records, 3).map(r => this.view(r)), compass };
   }
@@ -348,23 +358,30 @@ export class DispatchService {
 
   /** The source as read: a Linear issue from the open list's cache or one get_issue, a GitHub item in process. */
   async readSource(raw: string, o: { body?: boolean; images?: number } = {}): Promise<DispatchSource> {
-    const source = parseSource(raw, o.images);
+    const typed = parseSource(raw, o.images);
+    // A tracker on its own address: its link is an issue's when a Linear server here has its organization, listed or not.
+    const at = typed.kind === "link" ? issueLink(typed.url) : null, atKey = at && linearKey(at.key);
+    const source: DispatchSource = atKey && await this.d.linear.reads?.(atKey, typed.url!).catch(() => false) ? { ...typed, kind: "linear", key: atKey, title: atKey, team: teamOf(atKey) } : typed;
     if (source.kind === "linear" && source.key) {
       // A link names its organization; another one's issue with the same key isn't it. A typed key takes the first.
-      const same = (i: LinearIssue) => i.key === source.key && (!source.url || !i.url || issueId(i) === issueId({ key: i.key, url: source.url }));
+      const same = (i: LinearIssue) => mayBeSame(i, { key: source.key!, url: source.url });
+      // A listed one with no link isn't known to be the link's: the link stays as it was given.
+      const inList = (i: LinearIssue) => same(i) && (!source.url || !!issueOrg(i.url));
       // No action renders the description (`{body}`): the open list's row has the key, title and url the agent needs,
       // and the agent reads the issue itself. No extra get_issue.
       if (o.body === false) {
-        const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
+        const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(inList);
         if (listed) return linearSource(listed);
       }
       // The list carries no description: a pasted key is read once (one get_issue), with it.
       const issue = await this.d.linear.get(source.key, source.url).catch(() => undefined);
-      if (issue) return linearSource(issue);
-      if (issue === null) return { ...source, read: false, state: "Not found in Linear" };
+      // Another organization's server says nothing about a link: only one that lists the link's own can.
+      const listed = !source.url || await (this.d.linear.reads?.(source.key, source.url).catch(() => false) ?? true);
+      if (issue && answersLink(issue, source.url, listed)) return linearSource({ ...issue, url: issue.url ?? source.url });
+      if (issue === null && listed) return { ...source, read: false, state: "Not found in Linear" };
       // Linear couldn't be read: the open list's row (already cached by the dialog) still gives the title.
-      const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
-      return listed ? { ...linearSource(listed), read: false } : source;
+      const row = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(inList);
+      return row ? { ...linearSource(row), read: false } : source;
     }
     if ((source.kind === "issue" || source.kind === "pr") && source.repo && source.number && this.d.github) {
       const item = await this.d.github(source.kind, source.repo, source.number).catch(() => null);
@@ -390,7 +407,7 @@ export class DispatchService {
     else if (action && !action.appliesTo.includes(source.kind === "pr" ? "pr" : "issue")) blockers.push(`${action.name} isn't offered for a ${KIND_WORD[source.kind]}.`);
     else if (!action) blockers.push(`No action is shown. Turn one on in Settings → ${NEW_WORK}.`);
     const existing = await this.d.existing(source).catch(() => null);
-    const where = resolveWhere({ source, projects, picked: input.projectId ?? null, rules: file.rules, learned: await this.d.learned().catch(() => ({})), lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
+    const where = resolveWhere({ source, projects, picked: input.projectId ?? null, rules: file.rules, learned: await this.d.learned().catch(() => ({})), orgs: await this.orgs(file), lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
     if (!where.projectId) blockers.push(`${where.reason}${where.candidates.length ? ` Projects: ${where.candidates.slice(0, 8).map(c => `${c.name} (${c.id})`).join(", ")}.` : ""}`);
     const project = where.projectId ? projects.find(p => p.id === where.projectId) ?? null : null;
     const pr = source.kind === "pr";
@@ -409,7 +426,9 @@ export class DispatchService {
     const title = input.title?.trim() || `${titleFor(source)}${also.length ? ` +${also.length}` : ""}`;
     const repo = source.repo ?? project?.repo ?? project?.name ?? "";
     // `{why}` (an-action-is-data): a Compass suggestion's quote, who and date; empty for anything else.
-    const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => x.key === source.key!.toUpperCase())?.why ?? "" : "";
+    // The issue's own ask, else the only one that can be about it.
+    const asks = source.key ? (await this.d.compass?.().catch(() => []) ?? []).filter(x => mayBeSame(x, { key: source.key!, url: source.url })) : [];
+    const why = (asks.find(x => source.url && issueOrg(x.url) === issueOrg(source.url)) ?? (asks.length === 1 ? asks[0] : null))?.why ?? "";
     const ask = askedKeys(source, also);
     const gate = await this.d.gate?.(actor, ask, input.asked, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate?.refusal) blockers.push(gate.refusal);
