@@ -15,8 +15,9 @@ let removeHome;
   const { join } = await import("node:path");
   const home = realpathSync(mkdtempSync(join(tmpdir(), "fu-home-")));
   // These name the developer's own folders ahead of HOME.
-  for (const key of ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"]) delete process.env[key];
-  Object.assign(process.env, { HOME: home, PASEO_HOME: join(home, ".paseo") });
+  for (const key of ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) delete process.env[key];
+  // os.homedir() reads USERPROFILE on Windows.
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, PASEO_HOME: join(home, ".paseo") });
   removeHome = () => { try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }); } catch { /* a child still writes there: the temp dir's own cleanup takes it */ } };
   process.on("exit", removeHome);
 }

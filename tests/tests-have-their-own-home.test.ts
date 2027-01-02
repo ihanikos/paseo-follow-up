@@ -37,3 +37,43 @@ test("a test file's home and Paseo home are its own", () => {
   assert.match(homedir(), /fu-home-/);
   assert.equal(process.env.PASEO_HOME, join(homedir(), ".paseo"));
 });
+
+test("with the preload, a test file and its children get a home and config dirs of their own, whatever they inherit", async t => {
+  const developer = await tempDir(t, "fu-developer-");
+  const inherited = { HOME: developer, USERPROFILE: developer, PASEO_HOME: join(developer, ".paseo"), CLAUDE_CONFIG_DIR: join(developer, ".claude"), CLAUDE_SECURESTORAGE_CONFIG_DIR: join(developer, ".claude"), CODEX_HOME: join(developer, ".codex"), GH_CONFIG_DIR: join(developer, "gh"),
+    XDG_CONFIG_HOME: join(developer, ".config"), XDG_DATA_HOME: join(developer, ".local/share"), XDG_STATE_HOME: join(developer, ".local/state"), XDG_CACHE_HOME: join(developer, "cache") };
+  // Each process says what it sees and writes where a CLI's settings would go; the second is a plain child of the first.
+  const says = `const { mkdirSync, writeFileSync } = require("node:fs"), { join } = require("node:path"), home = require("node:os").homedir();
+    const claude = process.env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"); mkdirSync(claude, { recursive: true }); writeFileSync(join(claude, "settings.json"), "{}");
+    console.log(JSON.stringify({ home, env: Object.fromEntries(${JSON.stringify(Object.keys(inherited))}.flatMap(k => process.env[k] === undefined ? [] : [[k, process.env[k]]])) }));`;
+  const run = spawnSync(process.execPath, ["--import", "./tests/hermetic-env.mjs", "-e", `${says} require("node:child_process").spawnSync(process.execPath, ["-e", ${JSON.stringify(says)}], { stdio: "inherit" });`],
+    { env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, ...inherited }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const seen = run.stdout.trim().split("\n").map(line => JSON.parse(line) as { home: string; env: Record<string, string> });
+  assert.equal(seen.length, 2, run.stdout + run.stderr);
+  for (const { home, env } of seen) {
+    assert.match(home, /fu-home-/);
+    assert.deepEqual(env, { HOME: home, USERPROFILE: home, PASEO_HOME: join(home, ".paseo") });
+  }
+  assert.deepEqual(readdirSync(developer), [], "nothing was written in the inherited home");
+});
+
+test("running the account test file directly passes whatever the shell and both CLI settings files say, and leaves them untouched", { timeout: 90_000 }, async t => {
+  const home = await tempDir(t, "fu-developer-");
+  const claude = join(home, ".claude"), codex = join(home, ".codex");
+  mkdirSync(claude); mkdirSync(codex);
+  const settings = join(claude, "settings.json"), config = join(codex, "config.toml");
+  // Both send their CLI to another account, so a test that reads them gets another answer too.
+  const before = ['{"env":{"ANTHROPIC_BASE_URL":"http://gateway.example.com"}}', 'model_provider = "gateway"\n'];
+  writeFileSync(settings, before[0]!); writeFileSync(config, before[1]!);
+  // A direct invocation has no hermetic-env preload. Never give the child the real home.
+  const run = spawnSync(process.execPath, ["--import", "tsx", "--test", "tests/background-ai-with-room.test.ts"], {
+    env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, PASEO_HOME: join(home, ".paseo"), CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex,
+      // The shell may name another account too.
+      ANTHROPIC_API_KEY: "invented", CLAUDE_CODE_USE_BEDROCK: "1", OPENAI_BASE_URL: "http://gateway.example.com" },
+    encoding: "utf8", timeout: 60_000,
+  });
+  assert.deepEqual([readFileSync(settings, "utf8"), readFileSync(config, "utf8")], before);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /which account a provider/);
+});

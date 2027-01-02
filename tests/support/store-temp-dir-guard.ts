@@ -1,11 +1,11 @@
 import { posix } from "node:path";
 import ts from "typescript-5";
 
-const parse = (path: string, source: string) => ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-const visit = (node: ts.Node, fn: (node: ts.Node) => void) => { fn(node); ts.forEachChild(node, child => visit(child, fn)); };
+export const parse = (path: string, source: string) => ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+export const visit = (node: ts.Node, fn: (node: ts.Node) => void) => { fn(node); ts.forEachChild(node, child => visit(child, fn)); };
 type Binding = { module: string; name: string };
 const key = (module: string, name: string) => `${module}#${name}`;
-function bindings(ast: ts.SourceFile): Map<string, Binding> {
+export function bindings(ast: ts.SourceFile): Map<string, Binding> {
   const found = new Map<string, Binding>();
   visit(ast, node => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)) {

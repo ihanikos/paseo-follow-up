@@ -1,8 +1,8 @@
-import { tempDir } from "./support/store-temp-dir";
+import "./hermetic-env.mjs"; // also when this file runs directly: not the account or endpoint the developer's shell names
+import { fileTempDir, rm, tempDir } from "./support/store-temp-dir";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { accountHold, jobAccount, type JobAccount } from "../server/account-room";
@@ -13,6 +13,10 @@ import { providerKinds, setProviderKinds } from "../shared/provider-support";
 
 // a-job-waits-only-for-its-own-account. 2026-12-24: every background job waited while any Claude account was over 85%,
 // so with several accounts one full week held all of them for days, though they never run on that account.
+
+// Which account a job runs on is read from both CLIs' settings: this file's own.
+const claude = fileTempDir("ai-room-claude-"), codex = fileTempDir("ai-room-codex-");
+Object.assign(process.env, { CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex });
 
 const NOW = Date.parse("2026-03-04T10:00:00Z"), HOUR = 3_600_000;
 const iso = (hours: number) => new Date(NOW + hours * HOUR).toISOString();
@@ -109,11 +113,10 @@ test("which account a provider's jobs run on: the CLI's login, unless it brings 
     assert.deepEqual(await jobAccount("mapped", "haiku"), login("claude", ""), "the login's account, but not surely that model");
     assert.deepEqual(await jobAccount("codex", "m"), login("codex", "m")); assert.equal(await jobAccount("opencode", "m"), null);
     // The developer's own settings can send the built-in ones elsewhere too.
-    await mkdir(join(homedir(), ".claude"), { recursive: true }); await mkdir(join(homedir(), ".codex"), { recursive: true });
-    await writeFile(join(homedir(), ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://models.example.com" } }));
-    await writeFile(join(homedir(), ".codex", "config.toml"), "model_provider = \"acme\"\n");
+    await writeFile(join(claude, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://models.example.com" } }));
+    await writeFile(join(codex, "config.toml"), 'model_provider = "acme"\n');
     assert.equal((await jobAccount("claude", "haiku"))!.login, false); assert.equal((await jobAccount("codex", "m"))!.login, false);
-  } finally { setProviderKinds({}); }
+  } finally { setProviderKinds({}); await rm(join(claude, "settings.json"), { force: true }); await rm(join(codex, "config.toml"), { force: true }); }
 });
 
 test("the whole line is in the developer's zone, with the weekday when it isn't today", () => {
