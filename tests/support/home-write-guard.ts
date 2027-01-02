@@ -7,8 +7,8 @@ import { bindings, parse, visit } from "./store-temp-dir-guard";
  * this file's variables, small functions and path building. Read from the syntax tree, never run.
  *
  * process.env.X is the file's own after `process.env.X = dir` or `Object.assign(process.env, { X: dir })` above the
- * use, in its block or one around it, until a change like these gives the old value back. In a function called by its
- * name, the use is where it is called; one call while the variable is the developer's is enough. Set any other way (in
+ * use, in its block or one around it, until a change like these gives the old value back. In a function with a
+ * name, the use is where that name is called or handed on; one such place with the developer's value is enough. Set any other way (in
  * each branch of an if, a hook, a helper, a loop over names) it still counts as the developer's: write to `dir` itself.
  * homedir() needs both HOME and USERPROFILE set.
  *
@@ -85,10 +85,11 @@ export function homeWriteProblems(file: string, source: string): string[] {
   /** The changes known to give such a dir; grown below until nothing new is found. */
   const found = new Set<Change>([DEVELOPERS, ...[...env.values()].flat().filter(c => c.key)]);
   const around = (node: ts.Node, is: (n: ts.Node) => boolean) => { let n = node.parent; while (!ts.isSourceFile(n) && !is(n)) n = n.parent; return n; };
-  /** The code around a change that runs only when the change does: its block, its branch, or what follows its &&, || or ??. */
+  const MAYBE = [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken];
+  /** The code around a change that runs only when the change does: its block, its branch, or what follows its &&, ||, ?? or ?. */
   const together = (at: ts.Node) => {
-    const branch = (n: ts.Node, p: ts.Node) => ts.isIfStatement(p) && n !== p.expression || ts.isConditionalExpression(p) && n !== p.condition
-      || ts.isBinaryExpression(p) && n === p.right && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(p.operatorToken.kind);
+    const branch = (n: ts.Node, p: ts.Node) => ts.isOptionalChain(p) && n !== p.expression || ts.isIfStatement(p) && n !== p.expression || ts.isConditionalExpression(p) && n !== p.condition
+      || ts.isBinaryExpression(p) && n === p.right && MAYBE.includes(p.operatorToken.kind);
     return branch(at, at.parent) ? at : around(at, n => ts.isBlock(n) || ts.isFunctionLike(n) || ts.isCaseOrDefaultClause(n) || ts.isIterationStatement(n, false) || branch(n, n.parent));
   };
   /**
@@ -105,20 +106,38 @@ export function homeWriteProblems(file: string, source: string): string[] {
     }
     return can;
   };
-  /** Where each of this file's functions is called by its name. */
-  const calls = new Map<ts.Node, ts.Node[]>();
+  /** Where each of this file's functions is named: called, or handed on to run. One that is exported may also run where it is made. */
+  const named = new Map<ts.Node, ts.Node[]>();
   visit(ast, node => {
-    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
-    for (const { value } of find(node.expression)?.changes ?? []) if (value && ts.isFunctionLike(value)) calls.set(value, [...calls.get(value) ?? [], node]);
+    const p = node.parent;
+    if (!ts.isIdentifier(node) || ts.isPropertyAccessExpression(p) && p.name === node || ts.isPropertyAssignment(p) && p.name === node || ts.isBinaryExpression(p) && p.left === node && sets.includes(p.operatorToken.kind)) return;
+    const made = (ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p)) && p.name === node;
+    const uses = !made ? [node] : ts.getCombinedModifierFlags(p) & ts.ModifierFlags.Export ? [p] : [];
+    for (const { value } of find(node)?.changes ?? []) if (value && ts.isFunctionLike(value)) named.set(value, [...named.get(value) ?? [], ...uses]);
   });
-  /** What a process.env key can be at `use`. In a function called by name, that is what it can be at any of its calls, then what the function itself changes. */
-  const envAt = (key: string, use: ts.Node, within: readonly ts.Node[] = []): Change[] => {
-    const fn = around(use, n => calls.has(n)), changes = env.get(key) ?? [];
-    if (within.includes(fn)) return [];
-    const from = calls.get(fn)?.flatMap(call => envAt(key, call, [...within, fn]));
-    return holding(from ?? [DEVELOPERS], from ? changes.filter(c => inside(c.at, fn)) : changes, use, false);
+  type Entries = Map<ts.Node, Set<Change>>;
+  /** What a process.env key can be at `use`: in a named function, what it can be where that one runs, then what the function itself changes. */
+  const envAt = (key: string, use: ts.Node, entries: Entries): Change[] => {
+    const fn = around(use, n => entries.has(n)), from = entries.get(fn), changes = env.get(key) ?? [];
+    return holding(from ? [...from] : [DEVELOPERS], from ? changes.filter(c => inside(c.at, fn)) : changes, use, false);
   };
-  const liveEnv = (key: string, at: ts.Node) => HOME_KEYS.test(key) && envAt(key, at).some(c => found.has(c));
+  /** What a key can be when each named function starts, grown until nothing new is found. One that nothing here runs starts where it is made. */
+  const entriesOf = (key: string): Entries => {
+    const entries: Entries = new Map([...named.keys()].map(fn => [fn, new Set()]));
+    const add = (fn: ts.Node, changes: Change[]) => { const to = entries.get(fn)!, size = to.size; changes.forEach(c => to.add(c)); return to.size > size; };
+    for (;;) {
+      for (let grew = true; grew;) { grew = false; for (const [fn, uses] of named) for (const use of uses) if (add(fn, envAt(key, use, entries))) grew = true; }
+      const unused = [...entries].find(([, from]) => !from.size)?.[0];
+      if (!unused) return entries;
+      if (!add(unused, envAt(key, unused, entries))) add(unused, [DEVELOPERS]);
+    }
+  };
+  const started = new Map<string, Entries>();
+  const liveEnv = (key: string, at: ts.Node) => {
+    if (!HOME_KEYS.test(key)) return false;
+    if (!started.has(key)) started.set(key, entriesOf(key));
+    return envAt(key, at, started.get(key)!).some(c => found.has(c));
+  };
   /** What a function returns, without what the functions in it return. */
   const returned = (fn: ts.Node): ts.Node[] => {
     if (!ts.isArrowFunction(fn) && !ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn) || !fn.body) return [];

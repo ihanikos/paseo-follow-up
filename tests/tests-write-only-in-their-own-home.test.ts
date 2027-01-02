@@ -48,6 +48,14 @@ const UNSAFE: Record<string, string> = {
   "its home given back in the function before it calls another": `process.env.CODEX_HOME = dir; const config = () => process.env.CODEX_HOME; const old = () => { delete process.env.CODEX_HOME; return config(); }; mkdirSync(old()!);`,
   "a function that writes, called before and after its home is given back": `const saved = process.env.CODEX_HOME; process.env.CODEX_HOME = dir; const make = () => mkdirSync(process.env.CODEX_HOME!); make(); process.env.CODEX_HOME = saved; make();`,
   "a function that calls itself": `const saved = process.env.CODEX_HOME; process.env.CODEX_HOME = dir; const up = (n: number): string => n ? up(n - 1) : process.env.CODEX_HOME!; process.env.CODEX_HOME = saved; mkdirSync(up(2));`,
+  "a home set after an ||=, a ?. or the like": `let v: string | undefined; v ||= (process.env.CODEX_HOME = dir); v &&= (process.env.CODEX_HOME = dir); v ??= (process.env.CODEX_HOME = dir); log?.(process.env.CODEX_HOME = dir); mkdirSync(process.env.CODEX_HOME!);`,
+  "a function that calls itself, run by a test": `function walk(n = 0) { mkdirSync(process.env.CODEX_HOME!); if (n) walk(n - 1); } test("a", walk);`,
+  "functions that call each other, run by a test": `function a() { mkdirSync(process.env.CODEX_HOME!); b(); } function b() { a(); } test("x", a);`,
+  "a function that only another file calls": `export function walk(n = 0) { mkdirSync(process.env.CODEX_HOME!); if (n) walk(n - 1); }`,
+  "a function called here, and by another file": `export const make = () => { mkdirSync(process.env.CODEX_HOME!); }; process.env.CODEX_HOME = dir; make();`,
+  "a function called, then handed on after its home is given back": `const saved = process.env.CODEX_HOME; const w = () => { mkdirSync(process.env.CODEX_HOME!); }; process.env.CODEX_HOME = dir; w(); process.env.CODEX_HOME = saved; test("a", w);`,
+  "a function called, then called by another name": `const saved = process.env.CODEX_HOME; const w = () => { mkdirSync(process.env.CODEX_HOME!); }; process.env.CODEX_HOME = dir; w(); process.env.CODEX_HOME = saved; const g = w; g();`,
+  "a function that gives its home back and calls itself": `const saved = process.env.CODEX_HOME; process.env.CODEX_HOME = dir; const f = (n: number) => { mkdirSync(process.env.CODEX_HOME!); process.env.CODEX_HOME = saved; if (n) f(n - 1); }; f(1);`,
   ...Object.fromEntries(["HOME", "USERPROFILE", "PASEO_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
     .map(key => [`process.env.${key}`, `writeFileSync(join(process.env.${key}!, "x"), "");`])),
 };
@@ -64,6 +72,7 @@ const SAFE: Record<string, string> = {
   "a home set and used after the same &&, or set in the condition": `ci && (process.env.CODEX_HOME = dir, mkdirSync(process.env.CODEX_HOME)); (process.env.CODEX_HOME = dir) && ready(); mkdirSync(process.env.CODEX_HOME); if (process.env.CODEX_HOME = dir) ready(); mkdirSync(process.env.CODEX_HOME);`,
   "a function that reads a home set before it is called": `const config = () => process.env.CODEX_HOME; process.env.CODEX_HOME = dir; mkdirSync(config()); test("a", () => { mkdirSync(config()); });`,
   "a function that sets the home it returns": `const config = () => { process.env.CODEX_HOME = dir; return process.env.CODEX_HOME; }; mkdirSync(config());`,
+  "a function set later, named like a property": `let config: () => string; config = () => process.env.CODEX_HOME!; log({ config: 1 }.config); process.env.CODEX_HOME = dir; mkdirSync(config()); t.after(config);`,
   "a function called before its home is given back": `const saved = process.env.CODEX_HOME; process.env.CODEX_HOME = dir; const config = () => process.env.CODEX_HOME; try { mkdirSync(config()); } finally { process.env.CODEX_HOME = saved; }`,
   "a child's environment": `const env = { ...process.env, HOME: dir }; await mkdir(join(env.HOME, "x"));`,
   "the same name in another scope": `{ const home = homedir(); readFileSync(home); } { const home = tempDirSync(); mkdirSync(home); } const f = (home: string) => mkdirSync(home);`,
@@ -83,10 +92,13 @@ test("tests-write-only-in-their-own-home: the test that replaced the developer's
 for (const [what, source] of Object.entries(UNSAFE)) test(`tests-write-only-in-their-own-home: found: ${what}`, () => assert.notDeepEqual(lines(source), []));
 for (const [what, source] of Object.entries(SAFE)) test(`tests-write-only-in-their-own-home: allowed: ${what}`, () => assert.deepEqual(lines(source), []));
 
-test("tests-write-only-in-their-own-home: variables set from each other, over and over, are read at once", { timeout: 10_000 }, () => {
+test("tests-write-only-in-their-own-home: variables and functions that use each other, over and over, are read at once", { timeout: 10_000 }, () => {
   const steps = "a = join(b, a); b = join(a, b); ".repeat(40);
   assert.deepEqual(lines(`let a = dir, b = dir; ${steps} mkdirSync(a);`), []);
   assert.deepEqual(lines(`let a = dir, b = dir; ${steps} b = homedir(); ${steps} mkdirSync(a);`), [1]);
+  const calls = Array.from({ length: 30 }, (_, i) => `const f${i + 1} = () => join(f${i}(), f${i}());`).join(" ");
+  assert.deepEqual(lines(`const f0 = () => process.env.CODEX_HOME!; ${calls} process.env.CODEX_HOME = dir; mkdirSync(f30());`), []);
+  assert.deepEqual(lines(`const f0 = () => process.env.CODEX_HOME!; ${calls} mkdirSync(f30());`), [1]);
 });
 
 test("tests-write-only-in-their-own-home: no file under tests/ writes to a home or config dir it didn't make", () => {
