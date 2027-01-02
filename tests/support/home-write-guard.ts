@@ -7,8 +7,9 @@ import { bindings, parse, visit } from "./store-temp-dir-guard";
  * this file's variables, small functions and path building. Read from the syntax tree, never run.
  *
  * process.env.X is the file's own after `process.env.X = dir` or `Object.assign(process.env, { X: dir })` above the
- * use, in its block or one around it, until a change like these gives the old value back. Set any other way (in each
- * branch of an if, a hook, a helper, a loop over names) it still counts as the developer's: write to `dir` itself.
+ * use, in its block or one around it, until a change like these gives the old value back. In a function called by its
+ * name, the use is where it is called; one call while the variable is the developer's is enough. Set any other way (in
+ * each branch of an if, a hook, a helper, a loop over names) it still counts as the developer's: write to `dir` itself.
  * homedir() needs both HOME and USERPROFILE set.
  *
  * Not seen: a path that comes from another file, through a parameter, an object's field or an array's element, a
@@ -84,23 +85,40 @@ export function homeWriteProblems(file: string, source: string): string[] {
   /** The changes known to give such a dir; grown below until nothing new is found. */
   const found = new Set<Change>([DEVELOPERS, ...[...env.values()].flat().filter(c => c.key)]);
   const around = (node: ts.Node, is: (n: ts.Node) => boolean) => { let n = node.parent; while (!ts.isSourceFile(n) && !is(n)) n = n.parent; return n; };
+  /** The code around a change that runs only when the change does: its block, its branch, or what follows its &&, || or ??. */
+  const together = (at: ts.Node) => {
+    const branch = (n: ts.Node, p: ts.Node) => ts.isIfStatement(p) && n !== p.expression || ts.isConditionalExpression(p) && n !== p.condition
+      || ts.isBinaryExpression(p) && n === p.right && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(p.operatorToken.kind);
+    return branch(at, at.parent) ? at : around(at, n => ts.isBlock(n) || ts.isFunctionLike(n) || ts.isCaseOrDefaultClause(n) || ts.isIterationStatement(n, false) || branch(n, n.parent));
+  };
   /**
-   * Whether one of the changes that can hold at `use` gives such a dir. A change above it, in its block or one around it,
-   * replaces those before it; one above it in an if, a switch, a loop, a finally or the like may have run. A variable's change in
+   * Which changes can hold at `use`, after those in `can`. A change above it, in its block or one around it, replaces those
+   * before it; one above it in an if, a switch, a loop, a finally, an && or the like may have run. A variable's change in
    * another function (a hook) may have run too; process.env's there is not followed, as it mostly gives the home back.
    */
-  const holds = (changes: readonly Change[], use: ts.Node, hooks: boolean): boolean => {
-    let can: Change[] = [];
+  const holding = (can: Change[], changes: readonly Change[], use: ts.Node, hooks: boolean): Change[] => {
     for (const c of changes) {
-      if (c === DEVELOPERS) { can.push(c); continue; }
       const above = c.at.end <= use.pos || ts.isFunctionDeclaration(c.at), fn = around(c.at, ts.isFunctionLike);
-      const always = !c.sometimes && inside(use, around(c.at, n => ts.isBlock(n) || ts.isFunctionLike(n) || ts.isIfStatement(n) || ts.isCaseOrDefaultClause(n) || ts.isIterationStatement(n, false)));
+      const always = !c.sometimes && inside(use, together(c.at));
       if (above && always) can = [c];
-      else if (above && inside(use, fn) || hooks && fn !== around(use, ts.isFunctionLike)) can.push(c);
+      else if (above && inside(use, fn) || hooks && fn !== around(use, ts.isFunctionLike)) can = [...can, c];
     }
-    return can.some(c => found.has(c));
+    return can;
   };
-  const liveEnv = (key: string, at: ts.Node) => HOME_KEYS.test(key) && holds([DEVELOPERS, ...env.get(key) ?? []], at, false);
+  /** Where each of this file's functions is called by its name. */
+  const calls = new Map<ts.Node, ts.Node[]>();
+  visit(ast, node => {
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
+    for (const { value } of find(node.expression)?.changes ?? []) if (value && ts.isFunctionLike(value)) calls.set(value, [...calls.get(value) ?? [], node]);
+  });
+  /** What a process.env key can be at `use`. In a function called by name, that is what it can be at any of its calls, then what the function itself changes. */
+  const envAt = (key: string, use: ts.Node, within: readonly ts.Node[] = []): Change[] => {
+    const fn = around(use, n => calls.has(n)), changes = env.get(key) ?? [];
+    if (within.includes(fn)) return [];
+    const from = calls.get(fn)?.flatMap(call => envAt(key, call, [...within, fn]));
+    return holding(from ?? [DEVELOPERS], from ? changes.filter(c => inside(c.at, fn)) : changes, use, false);
+  };
+  const liveEnv = (key: string, at: ts.Node) => HOME_KEYS.test(key) && envAt(key, at).some(c => found.has(c));
   /** What a function returns, without what the functions in it return. */
   const returned = (fn: ts.Node): ts.Node[] => {
     if (!ts.isArrowFunction(fn) && !ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn) || !fn.body) return [];
@@ -109,7 +127,7 @@ export function homeWriteProblems(file: string, source: string): string[] {
     visit(fn.body, n => { if (ts.isReturnStatement(n) && n.expression && around(n, ts.isFunctionLike) === fn) out.push(n.expression); });
     return out;
   };
-  const isLive = (id: ts.Identifier) => { const d = find(id); return !!d && holds(d.changes, id, true); };
+  const isLive = (id: ts.Identifier) => { const d = find(id); return !!d && holding([], d.changes, id, true).some(c => found.has(c)); };
   /** Whether this path is, or starts at, a home or config dir the file didn't choose. */
   function live(node: ts.Node | undefined): boolean {
     if (!node) return false;

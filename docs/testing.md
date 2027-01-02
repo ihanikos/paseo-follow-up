@@ -30,12 +30,12 @@ not a patch for one instance.
   none of that, so a test never writes to a path from `homedir()` or one of those variables: it makes a `tempDir` and
   writes there, or first points the variable at it with a plain `process.env.X = dir` or `Object.assign(process.env, {
   X: dir })` above the use, in the same block or one around it (for `homedir()` both `HOME` and `USERPROFILE`; the
-  scan doesn't follow a variable set in a hook, a helper or a loop over names: write to `dir` itself there). Don't
-  mock `homedir()`: child processes wouldn't see it. `tests/tests-write-only-in-their-own-home.test.ts` scans every
-  file under `tests/`, following variables, small functions and path building within one file. It doesn't see a path
-  from another file, a parameter, an object's field, an array's element, a callback or destructuring in a loop, nor a
-  write inside a helper, the code under test or a shell command; `fileTempDir(prefix, homedir())` is allowed, as it
-  makes and removes only its own new directory.
+  scan doesn't follow a variable set in a hook, a helper or a loop over names: write to `dir` itself there). A small
+  function that reads the variable counts where it is called. Don't mock `homedir()`: child processes wouldn't see it.
+  `tests/tests-write-only-in-their-own-home.test.ts` scans every file under `tests/`, following variables, small
+  functions and path building within one file. It doesn't see a path from another file, a parameter, an object's field,
+  an array's element, a callback or destructuring in a loop, nor a write inside a helper, the code under test or a shell
+  command; `fileTempDir(prefix, homedir())` is allowed, as it makes and removes only its own new directory.
 - **A run leaves the tree clean** (invariant 498). Tests write only under temp dirs: `tempDir(t, prefix)`, or
   `fileTempDir(prefix)` for a whole file's sync fixture builders (`tests/support/store-temp-dir.ts`), never `""` or a
   relative dir, which join to the checkout. CI fails when a run leaves anything changed or untracked.
