@@ -13,7 +13,8 @@ import { bindings, parse, visit } from "./store-temp-dir-guard";
  * homedir() needs both HOME and USERPROFILE set.
  *
  * Not seen: a path that comes from another file, through a parameter, an object's field or an array's element, a
- * callback's argument or destructuring in a loop; a write inside a helper, the code under test or a shell command.
+ * callback's argument or destructuring in a loop; a write inside a helper, the code under test or a shell command,
+ * or in a function handed on (to a test, an object, another name) and run only after the variable was given back.
  * For those the preload's own home is the protection.
  */
 const HOME_KEYS = /^(HOME|USERPROFILE|PASEO_HOME|CLAUDE_CONFIG_DIR|CLAUDE_SECURESTORAGE_CONFIG_DIR|CODEX_HOME|GH_CONFIG_DIR|XDG_(CONFIG|DATA|STATE|CACHE)_HOME)$/;
